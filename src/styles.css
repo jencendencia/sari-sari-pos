@@ -319,6 +319,48 @@ main {
   border-bottom: 0;
 }
 
+/* The Ctrl+number printed on the items that carry one, in the inventory row and
+   in the Find item by name list. */
+.fav-key {
+  display: inline-block;
+  margin-left: 4px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--chrome);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
+/* The line the keyboard shortcuts act on. A green edge rather than a fill, so
+   the money still reads first. */
+.cart-row.is-selected {
+  background: rgba(14, 143, 90, 0.07);
+  box-shadow: inset 4px 0 0 var(--go);
+  border-radius: 8px;
+}
+
+/* Typed here after F4: Enter sets the quantity, Escape gives it up. */
+.qty-input {
+  width: 58px;
+  height: 46px;
+  padding: 0 4px;
+  text-align: center;
+  font-family: inherit;
+  font-size: 22px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+  background: var(--paper);
+  border: 2px solid var(--go);
+  border-radius: 10px;
+  outline: 0;
+  box-shadow: 0 0 0 3px rgba(14, 143, 90, 0.2);
+}
+
 .thumb {
   width: 58px;
   height: 58px;
@@ -780,7 +822,7 @@ main {
   border-radius: var(--radius-ctl);
   box-shadow: var(--shadow-soft);
   display: grid;
-  grid-template-columns: 62px minmax(0, 1fr) 148px 180px auto;
+  grid-template-columns: 62px minmax(0, 1fr) 148px 120px auto;
   align-items: center;
   gap: 12px;
   padding: 8px 12px;
@@ -839,37 +881,19 @@ main {
   white-space: nowrap;
 }
 
+/* With no − and + here, the count and its flag read as one small block; a
+   quantity is changed by Add quantity, a sale, or the product form. */
 .stock-box {
   display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.stock-box button {
-  width: 42px;
-  height: 42px;
-  border-radius: 10px;
-  border: 2px solid var(--line);
-  background: var(--wash);
-  font-size: 21px;
-  font-weight: 700;
-  cursor: pointer;
-  color: var(--ink);
-  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
-}
-
-.stock-box button:hover {
-  background: var(--chrome);
-  border-color: var(--chrome);
-  color: #fff;
+  flex-direction: column;
+  min-width: 0;
 }
 
 .stock-num {
-  min-width: 50px;
-  text-align: center;
   font-size: 21px;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
+  line-height: 1.15;
 }
 
 /* the words carry the meaning; colour only reinforces them, in sentence case */
@@ -889,6 +913,91 @@ main {
 
 .stock-out {
   color: var(--danger);
+}
+
+/* A wrong PIN is said in the dialog itself, beside the box that was filled in. */
+.pin-error {
+  color: var(--danger);
+  font-weight: 700;
+}
+
+/* The product's picture beside its name, so the item being restocked is
+   recognised before the amount is typed. */
+.stock-add-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.stock-add-head .thumb {
+  flex: none;
+  width: 64px;
+  height: 64px;
+}
+
+/* .thumb sets display:block, which would otherwise beat the hidden attribute */
+.stock-add-head .thumb[hidden] {
+  display: none;
+}
+
+.stock-add-head .modal-note {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* The restock report: the total added, then one line per time stock went back
+   on the shelf, newest first. */
+.stock-report-sum {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 10px 12px;
+  margin-bottom: 10px;
+  background: var(--wash);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-ctl);
+  font-size: 16px;
+  color: var(--ink-soft);
+}
+
+.stock-report-sum b {
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.stock-report-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 46vh;
+  overflow-y: auto;
+}
+
+.stock-report-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 12px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-left: 5px solid var(--go);
+  border-radius: var(--radius-ctl);
+}
+
+.stock-report-when {
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.stock-report-qty {
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--go);
+  font-variant-numeric: tabular-nums;
 }
 
 /* ------------------------------------------------------------ price check */
@@ -1721,6 +1830,23 @@ main {
   font-size: 17px;
   font-weight: 700;
   margin-bottom: 4px;
+}
+
+.field select {
+  width: 100%;
+  font-size: 19px;
+  padding: 10px 12px;
+  border: 2px solid var(--line);
+  border-radius: 10px;
+  outline: 0;
+  background: var(--paper);
+  color: var(--ink);
+  transition: border-color 120ms ease, box-shadow 120ms ease;
+}
+
+.field select:focus {
+  border-color: var(--go);
+  box-shadow: 0 0 0 3px rgba(14, 143, 90, 0.2);
 }
 
 .field input {

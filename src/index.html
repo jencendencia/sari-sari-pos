@@ -68,6 +68,7 @@
             <button class="btn btn-ghost" id="freezeBtn" title="F5 — freeze this sale" disabled>🧊 Freeze this sale<kbd class="key">F5</kbd></button>
             <button class="btn btn-ghost" id="holdsBtn" title="F6 — frozen sales">🧊 Frozen sales<span class="pill pill-count" id="holdsCount" hidden>0</span><kbd class="key">F6</kbd></button>
             <button class="btn btn-ghost" id="clearCartBtn" title="F10 — cancel this sale" disabled>✖ Cancel this sale<kbd class="key">F10</kbd></button>
+            <button class="btn btn-ghost" id="favBtn" title="F11 — show the items with a favourite key">⭐ Show favourite items<kbd class="key">F11</kbd></button>
           </aside>
         </div>
       </section>
@@ -294,6 +295,27 @@
             <span>How many in a bundle</span>
             <input id="pBundleQty" type="number" min="2" step="1" inputmode="numeric" placeholder="3" />
             <small>Example: 3 — the two prices above are then for the whole bundle</small>
+          </label>
+
+          <label class="field">
+            <span>Favourite key</span>
+            <select id="pFavKey">
+              <option value="0">Not set</option>
+              <option value="1">Ctrl+1</option>
+              <option value="2">Ctrl+2</option>
+              <option value="3">Ctrl+3</option>
+              <option value="4">Ctrl+4</option>
+              <option value="5">Ctrl+5</option>
+              <option value="6">Ctrl+6</option>
+              <option value="7">Ctrl+7</option>
+              <option value="8">Ctrl+8</option>
+              <option value="9">Ctrl+9</option>
+            </select>
+            <small>
+              On the Sell screen this key adds the item to the cart straight away, without
+              scanning. A key can belong to one item only — choosing it here takes it off the
+              item that had it.
+            </small>
           </label>
 
           <div class="row2">
@@ -523,6 +545,52 @@
       </div>
     </div>
 
+    <!-- ==================================================== add quantity -->
+    <div class="modal-backdrop" id="modal-stock-add" hidden>
+      <div class="modal">
+        <h2>Add quantity</h2>
+        <div class="stock-add-head">
+          <img class="thumb" id="stockAddPic" alt="" hidden />
+          <div class="thumb thumb-empty" id="stockAddPicEmpty">🛒</div>
+          <p class="modal-note" id="stockAddProduct"></p>
+        </div>
+        <form id="stockAddForm">
+          <label class="field">
+            <span>How many are you adding?</span>
+            <input
+              id="stockAddQty"
+              type="number"
+              min="1"
+              step="1"
+              inputmode="numeric"
+              placeholder="1"
+              autocomplete="off"
+            />
+            <small id="stockAddNow"></small>
+          </label>
+          <div class="modal-actions">
+            <span class="spacer"></span>
+            <button type="button" class="btn btn-ghost" data-close>Cancel</button>
+            <button type="submit" class="btn btn-green">OK</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- ================================================== restock report -->
+    <div class="modal-backdrop" id="modal-stock-report" hidden>
+      <div class="modal">
+        <h2>Restock report</h2>
+        <p class="modal-note" id="stockReportProduct"></p>
+        <div class="stock-report-sum" id="stockReportSum"></div>
+        <div class="stock-report-list" id="stockReportList"></div>
+        <div class="modal-actions">
+          <span class="spacer"></span>
+          <button type="button" class="btn btn-ghost" data-close>Close</button>
+        </div>
+      </div>
+    </div>
+
     <!-- ========================================================== receipt -->
     <div class="modal-backdrop" id="modal-receipt" hidden>
       <div class="modal">
@@ -564,6 +632,29 @@
             <span>Tell me when stock is this low (default for new products)</span>
             <input id="sLowStock" type="number" min="0" step="1" inputmode="numeric" />
           </label>
+
+          <div class="settings-box">
+            <div class="update-head">
+              <span class="update-title">PIN for void and delete</span>
+            </div>
+            <p class="settings-note" id="pinNote"></p>
+            <label class="field">
+              <span>New PIN (4–8 digits)</span>
+              <input
+                id="sVoidPin"
+                type="password"
+                inputmode="numeric"
+                maxlength="8"
+                autocomplete="off"
+                placeholder="Leave empty to keep the current PIN"
+              />
+              <small>Asked for before a sale is voided or a record is deleted.</small>
+            </label>
+            <label class="check-row">
+              <input id="sVoidPinOff" type="checkbox" />
+              <span>Remove the PIN (stop asking for it)</span>
+            </label>
+          </div>
 
           <div class="settings-box">
             <div class="update-head">
@@ -664,6 +755,48 @@
           <button type="button" class="btn btn-ghost" id="confirmNo">No, go back</button>
           <button type="button" class="btn btn-big-red" id="confirmYes">Yes</button>
         </div>
+      </div>
+    </div>
+
+    <!-- ======================================================== favourites -->
+    <div class="modal-backdrop" id="modal-favorites" hidden>
+      <div class="modal">
+        <h2>Favourite items</h2>
+        <p class="modal-note">
+          The items with a Ctrl key. Press one to add it to the sale — the dialog stays open, so
+          several can go in at once.
+        </p>
+        <div class="picker-list" id="favList"></div>
+        <div class="modal-actions">
+          <span class="spacer"></span>
+          <button type="button" class="btn btn-ghost" data-close>Close</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- =============================================================== pin -->
+    <div class="modal-backdrop" id="modal-pin" hidden>
+      <div class="modal">
+        <h2 id="pinTitle">Enter your PIN</h2>
+        <p class="modal-note" id="pinText"></p>
+        <form id="pinForm">
+          <label class="field">
+            <span>PIN</span>
+            <input
+              id="pinInput"
+              type="password"
+              inputmode="numeric"
+              maxlength="8"
+              autocomplete="off"
+            />
+            <small class="pin-error" id="pinError" role="alert"></small>
+          </label>
+          <div class="modal-actions">
+            <span class="spacer"></span>
+            <button type="button" class="btn btn-ghost" id="pinCancel">Cancel</button>
+            <button type="submit" class="btn btn-green">OK</button>
+          </div>
+        </form>
       </div>
     </div>
 

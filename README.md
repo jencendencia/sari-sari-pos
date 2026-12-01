@@ -18,6 +18,28 @@ the stock list honest without typing much.
   at once, stock is untouched (nothing is sold until *Complete sale*), and an
   **Undo** toast appears so a mis-tap is never a disaster. Tapping **−** on a
   quantity of 1 removes that line too.
+- **The cart works from the keyboard.** The line just scanned or added is
+  highlighted with a green edge, and that highlight is what the keys act on:
+  **+** / **−** add or take one, **↑** / **↓** move the highlight between lines,
+  **Delete** removes the highlighted line (with the usual Undo toast), and
+  **F4** — or the keypad's **\*** — turns its quantity into a box: type the
+  figure and press **Enter** (Escape gives it up). Clicking a line also
+  highlights it. These keys only work while the scan box is empty, so a barcode
+  or a product name being typed is never mistaken for a shortcut; between sales
+  it is just scan, **+**, scan, **+**.
+- **Favourite-item hotkeys.** An item can be given one key, **Ctrl+1** to
+  **Ctrl+9**, in the product form. Pressing that key on the Sell screen puts one
+  of the item in the cart — no scanning, no search, and it works even while the
+  scan box has text in it, because Ctrl is not typing. The key is printed as a
+  small badge on the item's inventory row and beside it in **Find item by
+  name**, so the pairing can be looked up without remembering it. One key
+  belongs to one item: choosing a key an item already has takes it off that
+  item. A key nothing is set to does nothing at all.
+- **⭐ Show favourite items** (or **F11**), under **Cancel this sale**, opens
+  every favourite in one dialog in key order, with its picture, price and how
+  many are already in the cart. Pressing a row adds one to the sale and keeps
+  the dialog open, so several can go in without scanning; **Close** returns to
+  the cart.
 - **✅ Complete sale (F1)** is the way through the counter. It opens the cash
   screen with the amount already filled in as the exact total, because that is
   how most customers pay: press **F1** or **Enter** and the sale is booked with
@@ -79,8 +101,20 @@ the stock list honest without typing much.
   full list stays put.
 - The search box (**Search name or barcode**) filters as you type; pressing
   Enter on ordinary words keeps them and keeps the filter.
+- **Favourite key** in the product form sets the **Ctrl+1 … Ctrl+9** shortcut
+  the Sell screen uses for that item; **Not set** leaves it without one.
 - Stock shows a plain-English flag: *In stock*, *Running low*, *Out of stock*.
-- ± buttons adjust stock without opening the product.
+- The stock figure sits beside its plain-English flag; it is not typed into
+  directly. Stock moves when a sale is completed, when **＋ Add quantity** is
+  used, or when the product is edited.
+- **＋ Add quantity** on a row opens a box with the product's name and one
+  field: how many are being added. It says what the count is now and what it
+  will be, and **OK** puts exactly that many on the shelf — a whole delivery in
+  one go. **Cancel** changes nothing.
+- **📋 Report** on a row shows every quantity added to that product: the date
+  and time of each entry, how many went on the shelf, the total added and the
+  stock on hand now, newest first. **＋ Add quantity** is what records here; a
+  sale only takes stock away, so it never appears in the report.
 - **🙈 Hide** on a row takes an item out of sale without deleting it. It leaves
   the list, **Find item by name**, **Check price** and the scanner (scanning it
   anyway says *is hidden — press Show in Inventory*), while the record and its
@@ -138,6 +172,18 @@ the stock list honest without typing much.
 
 **Store settings** (⚙️ in the top bar) sets the store name printed on receipts
 and the low-stock warning level.
+
+**PIN for void and delete** (also in ⚙️ Store settings)
+- Set 4 to 8 digits in Settings and press **Save**. After that a sale can only
+  be **voided**, and an item, a GCash record or a frozen sale only **deleted**,
+  once the PIN is typed into the box that appears — Cancel or Escape leaves
+  everything as it was. Type a new PIN to change it, or tick **Remove the PIN**
+  to stop being asked.
+- The PIN is stored as a salted SHA-256 hash in the database, never as the
+  digits themselves, so it cannot be read back out of the file. A wrong PIN is
+  said inside the dialog and nothing else happens.
+- With no PIN set the app asks nothing, so an unset store works exactly as
+  before.
 
 **Updates**
 - Also in ⚙️ Store settings: **🔄 Check for updates**. The installed app asks

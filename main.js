@@ -67,6 +67,9 @@ function openDb() {
       bundle_price REAL NOT NULL DEFAULT 0,
       stock INTEGER NOT NULL DEFAULT 0,
       low_stock INTEGER NOT NULL DEFAULT 5,
+      -- The Ctrl+number key that puts this item in the cart from the Sell
+      -- screen. 0 means the item has no key.
+      fav_key INTEGER NOT NULL DEFAULT 0,
       image TEXT,
       hidden INTEGER NOT NULL DEFAULT 0,
       updated_at TEXT NOT NULL DEFAULT ''
@@ -116,6 +119,16 @@ function openDb() {
       amount REAL NOT NULL DEFAULT 0,
       updated_at TEXT NOT NULL DEFAULT ''
     );
+    -- Stock added back by hand (a delivery, a trip to the wholesaler) is kept
+    -- with its moment, so a product can be asked when it was restocked and by
+    -- how much. A sale only takes stock away and never writes here.
+    CREATE TABLE IF NOT EXISTS restocks (
+      id TEXT PRIMARY KEY,
+      product_id TEXT NOT NULL,
+      qty INTEGER NOT NULL DEFAULT 0,
+      at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_restocks_product ON restocks(product_id);
   `);
   // A GCash record now carries the fee charged for it, so databases made before
   // the fee existed need the column added.
@@ -143,6 +156,10 @@ function openDb() {
   }
   if (productColumns && !productColumns.some((c) => c.name === 'bundle_price')) {
     db.exec('ALTER TABLE products ADD COLUMN bundle_price REAL NOT NULL DEFAULT 0');
+  }
+  // Databases created before favourite keys existed need the column added.
+  if (productColumns && !productColumns.some((c) => c.name === 'fav_key')) {
+    db.exec('ALTER TABLE products ADD COLUMN fav_key INTEGER NOT NULL DEFAULT 0');
   }
   // Profit is the selling price minus the "Original price" (what the shop paid),
   // so anything typed into the short-lived Cost price field is moved across
@@ -258,6 +275,7 @@ function rowToProduct(row) {
     bundlePrice: row.bundle_price || 0,
     stock: row.stock,
     lowStock: row.low_stock,
+    favKey: row.fav_key || 0,
     image: row.image,
     hidden: !!row.hidden,
     updatedAt: row.updated_at,
@@ -980,22 +998,37 @@ ipcMain.handle('products:save', (_event, product) => {
     image: product.image ? String(product.image) : null,
     updatedAt: new Date().toISOString(),
   };
-  const found = conn.get('SELECT id, hidden FROM products WHERE id = ?', [record.id]);
+  const found = conn.get('SELECT id, hidden, fav_key FROM products WHERE id = ?', [record.id]);
   // A save that does not mention `hidden` (the product form, stock buttons)
-  // must never unhide an item by accident, so it keeps whatever is stored.
+  // must never unhide an item by accident, so it keeps whatever is stored. The
+  // favourite key is kept the same way.
   record.hidden =
     product && product.hidden !== undefined ? !!product.hidden : found ? !!found.hidden : false;
+  record.favKey =
+    product && product.favKey !== undefined
+      ? Math.max(0, Math.min(9, Math.round(asNumber(product.favKey))))
+      : found
+        ? found.fav_key || 0
+        : 0;
   const hiddenFlag = record.hidden ? 1 : 0;
   if (found) {
     conn.run(
-      'UPDATE products SET name = ?, barcode = ?, price = ?, original_price = ?, bundle_qty = ?, bundle_price = ?, stock = ?, low_stock = ?, image = ?, hidden = ?, updated_at = ? WHERE id = ?',
-      [record.name, record.barcode, record.price, record.originalPrice, record.bundleQty, record.bundlePrice, record.stock, record.lowStock, record.image, hiddenFlag, record.updatedAt, record.id]
+      'UPDATE products SET name = ?, barcode = ?, price = ?, original_price = ?, bundle_qty = ?, bundle_price = ?, stock = ?, low_stock = ?, fav_key = ?, image = ?, hidden = ?, updated_at = ? WHERE id = ?',
+      [record.name, record.barcode, record.price, record.originalPrice, record.bundleQty, record.bundlePrice, record.stock, record.lowStock, record.favKey, record.image, hiddenFlag, record.updatedAt, record.id]
     );
   } else {
     conn.run(
-      'INSERT INTO products (id, name, barcode, price, original_price, bundle_qty, bundle_price, stock, low_stock, image, hidden, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
-      [record.id, record.name, record.barcode, record.price, record.originalPrice, record.bundleQty, record.bundlePrice, record.stock, record.lowStock, record.image, hiddenFlag, record.updatedAt]
+      'INSERT INTO products (id, name, barcode, price, original_price, bundle_qty, bundle_price, stock, low_stock, fav_key, image, hidden, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',
+      [record.id, record.name, record.barcode, record.price, record.originalPrice, record.bundleQty, record.bundlePrice, record.stock, record.lowStock, record.favKey, record.image, hiddenFlag, record.updatedAt]
     );
+  }
+  // One key, one item: claiming a key takes it off whatever held it before, so
+  // a key can never point at two products.
+  if (record.favKey > 0) {
+    conn.run('UPDATE products SET fav_key = 0 WHERE fav_key = ? AND id <> ?', [
+      record.favKey,
+      record.id,
+    ]);
   }
   return record;
 });
@@ -1003,6 +1036,38 @@ ipcMain.handle('products:save', (_event, product) => {
 ipcMain.handle('products:delete', (_event, id) => {
   const result = openDb().run('DELETE FROM products WHERE id = ?', [String(id || '')]);
   return result.changes > 0;
+});
+
+// Adding stock by a typed amount: the count goes up and the moment is recorded
+// in the same place, so the number on the row and the report can never drift
+// apart. The product is read back after the update for its new figure.
+ipcMain.handle('stock:add', (_event, payload) => {
+  const conn = openDb();
+  const id = String((payload && payload.id) || '');
+  const qty = Math.round(asNumber(payload && payload.qty));
+  if (!id) throw new Error('Choose the product whose stock you are adding.');
+  if (!(qty >= 1)) throw new Error('Type how many you are adding — 1 or more.');
+  if (!conn.get('SELECT id FROM products WHERE id = ?', [id])) {
+    throw new Error('That item is no longer in your inventory.');
+  }
+  const at = new Date().toISOString();
+  conn.run('UPDATE products SET stock = stock + ?, updated_at = ? WHERE id = ?', [qty, at, id]);
+  conn.run('INSERT INTO restocks (id, product_id, qty, at) VALUES (?,?,?,?)', [
+    uid(),
+    id,
+    qty,
+    at,
+  ]);
+  return rowToProduct(conn.get('SELECT * FROM products WHERE id = ?', [id]));
+});
+
+// The restock report for one product: every quantity added, newest first.
+ipcMain.handle('stock:history', (_event, id) => {
+  const rows = openDb().all(
+    'SELECT id, qty, at FROM restocks WHERE product_id = ? ORDER BY at DESC, rowid DESC LIMIT 500',
+    [String(id || '')]
+  );
+  return rows.map((row) => ({ id: row.id, qty: row.qty, at: row.at }));
 });
 
 // ---------------------------------------------------------------------------
@@ -1342,6 +1407,42 @@ ipcMain.handle('settings:save', async (_event, settings) => {
   if (saved.autoBackup) pruneAutoBackups(saved.backupKeep);
   if (settings && settings.autoBackup === true) await autoBackupTick();
   return readSettings();
+});
+
+// ---------------------------------------------------------------------------
+// The PIN that guards voiding a sale and deleting a record. Only a salted hash
+// is stored, so the figure cannot be read back out of the database file.
+// ---------------------------------------------------------------------------
+function pinHash(salt, pin) {
+  return crypto.createHash('sha256').update(`${salt}:${pin}`).digest('hex');
+}
+
+ipcMain.handle('pin:status', () => ({ set: !!getSetting('voidPinHash', '') }));
+
+// An empty PIN switches the guard off, which is how the shop turns it back to
+// the way the app worked before.
+ipcMain.handle('pin:set', (_event, pin) => {
+  openDb();
+  const text = String(pin == null ? '' : pin).trim();
+  if (!text) {
+    putSetting('voidPinHash', '');
+    putSetting('voidPinSalt', '');
+    return { set: false };
+  }
+  if (!/^\d{4,8}$/.test(text)) throw new Error('The PIN must be 4 to 8 digits.');
+  const salt = crypto.randomBytes(16).toString('hex');
+  putSetting('voidPinSalt', salt);
+  putSetting('voidPinHash', pinHash(salt, text));
+  return { set: true };
+});
+
+ipcMain.handle('pin:check', (_event, pin) => {
+  const stored = getSetting('voidPinHash', '');
+  if (!stored) return true; // no PIN set: nothing to get wrong
+  const given = pinHash(getSetting('voidPinSalt', ''), String(pin == null ? '' : pin).trim());
+  const a = Buffer.from(stored, 'hex');
+  const b = Buffer.from(given, 'hex');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
 });
 
 // ---------------------------------------------------------------------------

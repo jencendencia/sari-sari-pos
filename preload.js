@@ -9,6 +9,8 @@ contextBridge.exposeInMainWorld('api', {
   saveProduct: (product) => ipcRenderer.invoke('products:save', product),
   deleteProduct: (id) => ipcRenderer.invoke('products:delete', id),
   findByBarcode: (code) => ipcRenderer.invoke('products:findByBarcode', code),
+  addStock: (id, qty) => ipcRenderer.invoke('stock:add', { id, qty }),
+  stockHistory: (id) => ipcRenderer.invoke('stock:history', id),
   lookupBarcode: (code) => ipcRenderer.invoke('products:lookupBarcode', code),
 
   // Sales
@@ -39,6 +41,11 @@ contextBridge.exposeInMainWorld('api', {
   // Settings
   getSettings: () => ipcRenderer.invoke('settings:get'),
   saveSettings: (settings) => ipcRenderer.invoke('settings:save', settings),
+
+  // The PIN that guards void and delete
+  voidPinStatus: () => ipcRenderer.invoke('pin:status'),
+  setVoidPin: (pin) => ipcRenderer.invoke('pin:set', pin),
+  checkVoidPin: (pin) => ipcRenderer.invoke('pin:check', pin),
 
   // Money for change (the float set aside for each day)
   getChangeFund: (day) => ipcRenderer.invoke('fund:get', day),

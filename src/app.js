@@ -39,6 +39,10 @@ const state = {
   gcashOut: 0,
   gcashFee: 0,
   cart: [],
+  // The cart line the keyboard shortcuts work on, and whether its quantity box
+  // is open for typing an exact figure.
+  selected: -1,
+  qtyEdit: false,
   holds: [],
   settings: { storeName: 'My Sari-Sari Store', lowStock: 5 },
   screen: 'sell',
@@ -140,6 +144,67 @@ $('#modal-confirm').addEventListener('keydown', (event) => {
   (onNo ? $('#confirmYes') : $('#confirmNo')).focus();
 });
 
+/* ---------------------------------------------------------------------- pin */
+// Voiding a sale and deleting a record ask for the shop's PIN, when one has
+// been set in Settings. With no PIN set nothing is asked, so the app works the
+// way it always did until the shop decides to lock those two doors.
+let pinResolve = null;
+
+function askPin(title, text) {
+  return new Promise((resolve) => {
+    pinResolve = resolve;
+    $('#pinTitle').textContent = title;
+    $('#pinText').textContent = text;
+    $('#pinInput').value = '';
+    $('#pinError').textContent = '';
+    openModal('modal-pin');
+    $('#pinInput').focus();
+  });
+}
+
+function settlePin(value) {
+  $('#modal-pin').hidden = true;
+  if (pinResolve) {
+    const done = pinResolve;
+    pinResolve = null;
+    done(value);
+  }
+  focusScanner();
+}
+
+// Resolves true when there is no PIN to ask for, so callers just await this.
+async function guardPin(title, text) {
+  const status = await window.api.voidPinStatus();
+  if (!status || !status.set) return true;
+  return askPin(title, text);
+}
+
+$('#pinCancel').addEventListener('click', () => settlePin(false));
+
+$('#pinForm').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const pin = $('#pinInput').value.trim();
+  if (!pin) {
+    $('#pinError').textContent = 'Type your PIN.';
+    $('#pinInput').focus();
+    return;
+  }
+  try {
+    if (!(await window.api.checkVoidPin(pin))) {
+      beep('bad');
+      $('#pinError').textContent = 'That PIN is not right.';
+      $('#pinInput').value = '';
+      $('#pinInput').focus();
+      return;
+    }
+  } catch (err) {
+    $('#pinError').textContent = errText(err);
+    return;
+  }
+  beep('ok');
+  settlePin(true);
+});
+
 /* ------------------------------------------------------------------- modals */
 function openModal(id) {
   document.getElementById(id).hidden = false;
@@ -173,6 +238,7 @@ function escapeTopModal() {
   // A confirm is waiting on an answer, so Escape has to answer it as "No" —
   // hiding it quietly would leave the caller waiting forever.
   if (modal.id === 'modal-confirm') settleConfirm(false);
+  else if (modal.id === 'modal-pin') settlePin(false);
   else modal.hidden = true;
   focusScanner();
   return true;
@@ -198,6 +264,7 @@ const sellScreenKeys = {
   F5: () => freezeCurrentSale(),
   F6: () => openHolds(),
   F10: () => $('#clearCartBtn').click(),
+  F11: () => openFavorites(),
 };
 
 document.addEventListener('keydown', (event) => {
@@ -303,22 +370,37 @@ function renderCart() {
   $('#clearCartBtn').disabled = count === 0;
   $('#cartEmpty').hidden = count > 0;
 
+  // The keyboard always has a line to work on: the last one when nothing has
+  // been picked yet, and nothing at all in an empty cart.
+  if (!state.cart.length) {
+    state.selected = -1;
+    state.qtyEdit = false;
+  } else if (state.selected < 0 || state.selected >= state.cart.length) {
+    state.selected = state.cart.length - 1;
+  }
+
   list.innerHTML = state.cart
     .map((line, index) => {
       const pic = line.image
         ? `<img class="thumb" src="${esc(window.api.pictureUrl(line.image))}" alt="" />`
         : `<div class="thumb thumb-empty">🛒</div>`;
+      const selected = index === state.selected;
+      const editing = selected && state.qtyEdit;
       return `
-      <div class="cart-row" data-index="${index}">
+      <div class="cart-row${selected ? ' is-selected' : ''}" data-index="${index}">
         ${pic}
         <div>
           <div class="cart-name">${esc(line.name)}</div>
           <div class="cart-unit">${cartUnitText(line)}</div>
         </div>
         <div class="qty">
-          <button type="button" data-act="minus" aria-label="One less">−</button>
-          <span class="qty-value">${line.qty}</span>
-          <button type="button" data-act="plus" aria-label="One more">+</button>
+          <button type="button" data-act="minus" aria-label="One less" title="One less — press − on the keyboard">−</button>
+          ${
+            editing
+              ? `<input class="qty-input" id="qtyInput" type="text" inputmode="numeric" maxlength="3" value="${line.qty}" aria-label="Quantity" />`
+              : `<span class="qty-value">${line.qty}</span>`
+          }
+          <button type="button" data-act="plus" aria-label="One more" title="One more — press + on the keyboard">+</button>
         </div>
         <div class="cart-end">
           <div class="cart-line-total">${peso(lineTotal(line))}</div>
@@ -327,6 +409,16 @@ function renderCart() {
       </div>`;
     })
     .join('');
+
+  // The quantity box is rebuilt with its row, so it has to be focused again
+  // after every redraw or the typing would land nowhere.
+  if (state.qtyEdit) {
+    const box = $('#qtyInput');
+    if (box) {
+      box.focus();
+      box.select();
+    }
+  }
 }
 
 // An item sold as a bundle only goes in by the bundle. One scan of "3 for ₱5"
@@ -350,6 +442,9 @@ function addToCart(product, quiet) {
       image: product.image || null,
       qty: step,
     });
+  // What was just added (or topped up) is the line the keys will work on.
+  state.selected = state.cart.findIndex((line) => line.id === product.id);
+  state.qtyEdit = false;
   renderCart();
   if (!quiet) {
     beep('ok');
@@ -360,8 +455,23 @@ function addToCart(product, quiet) {
 }
 
 $('#cartList').addEventListener('click', (event) => {
+  // A click anywhere on a row makes it the one the keyboard works on, whether
+  // it landed on a button or on the line itself.
+  const clickedRow = event.target.closest('.cart-row');
+  if (!clickedRow) return;
+  if (event.target.classList && event.target.classList.contains('qty-input')) return;
+  const picked = Number(clickedRow.dataset.index);
+  if (Number.isInteger(picked) && state.cart[picked]) state.selected = picked;
+
+  // A click anywhere else leaves the quantity box; only Enter keeps the typed
+  // figure, so the box closes here and the line keeps the number it had.
+  state.qtyEdit = false;
   const button = event.target.closest('button[data-act]');
-  if (!button) return;
+  if (!button) {
+    renderCart();
+    focusScanner();
+    return;
+  }
   const row = button.closest('.cart-row');
   const index = Number(row.dataset.index);
   const line = state.cart[index];
@@ -383,6 +493,11 @@ $('#cartList').addEventListener('click', (event) => {
 
 function removeCartLine(index) {
   const [removed] = state.cart.splice(index, 1);
+  state.qtyEdit = false;
+  // The highlight stays on the same place in the list, which is now the next
+  // line down, or the one above when the last line was taken out.
+  if (state.selected > index) state.selected -= 1;
+  else if (state.selected === index) state.selected = Math.min(index, state.cart.length - 1);
   renderCart();
   focusScanner();
   beep('bad');
@@ -390,11 +505,138 @@ function removeCartLine(index) {
     action: 'Undo',
     onAction: () => {
       state.cart.splice(index, 0, removed);
+      state.selected = index;
       renderCart();
       focusScanner();
     },
   });
 }
+
+/* ---------------------------------------------- cart keyboard shortcuts */
+// With the scan box empty the cart can be worked without the mouse: + and −
+// change the highlighted line, ↑ ↓ move the highlight, Delete (or Backspace)
+// takes the line out, and F4 — or the keypad's * — opens a box for an exact
+// quantity. Nothing is taken while a barcode or a name is being typed into the
+// box, so scanning is untouched. F4 is used rather than a letter so that a
+// search starting with that letter can still be typed.
+function scanBoxEmpty() {
+  return !$('#scanInput').value.trim();
+}
+
+function ensureSelected() {
+  if (state.selected >= 0 && state.selected < state.cart.length) return state.selected;
+  state.selected = state.cart.length - 1;
+  return state.selected;
+}
+
+function openQtyEdit(index) {
+  state.selected = index;
+  state.qtyEdit = true;
+  renderCart();
+}
+
+// Enter sets the quantity, Escape or leaving the box gives up what was typed.
+function applyQtyInput() {
+  if (!state.qtyEdit) return;
+  const line = state.cart[state.selected];
+  const box = $('#qtyInput');
+  const qty = box ? Math.round(Number(box.value)) : NaN;
+  state.qtyEdit = false;
+  if (line && Number.isFinite(qty) && qty >= 1) {
+    line.qty = Math.min(999, qty);
+    beep('ok');
+  } else if (line) {
+    beep('bad');
+    toast('The quantity must be 1 or more.', { error: true });
+  }
+  renderCart();
+  focusScanner();
+}
+
+/* -------------------------------------------------- favourite-item hotkeys */
+// Ctrl+1 … Ctrl+9 drops that item straight into the cart, so the few things
+// that sell all day never need scanning. Which item holds which key is chosen in
+// the product form, and the key is shown on its inventory row and in the Find
+// item by name list. A key with nothing on it does nothing at all.
+document.addEventListener('keydown', (event) => {
+  if (!event.ctrlKey || event.metaKey || event.altKey) return;
+  if (!/^[1-9]$/.test(event.key)) return;
+  if (state.locked) return;
+  if (topModal()) return;
+  if (state.screen !== 'sell') return;
+  const product = state.products.find((p) => Number(p.favKey) === Number(event.key));
+  if (!product) return;
+  event.preventDefault();
+  addToCart(product);
+});
+
+document.addEventListener('keydown', (event) => {
+  if (state.locked) return;
+  if (topModal()) return;
+  if (state.screen !== 'sell') return;
+  if (event.ctrlKey || event.metaKey || event.altKey) return;
+  if (state.qtyEdit) return; // the quantity box owns the keyboard
+
+  const active = document.activeElement;
+  const typing =
+    active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.isContentEditable);
+  // Typing in the scan box is typing, unless it is still empty: a barcode or a
+  // product name must never be mistaken for a shortcut.
+  if (typing && !(active === $('#scanInput') && scanBoxEmpty())) return;
+
+  const up = event.key === '+' || event.key === '=';
+  const down = event.key === '-' || event.key === '_';
+  const move = event.key === 'ArrowUp' || event.key === 'ArrowDown';
+  const remove = event.key === 'Delete';
+  const qty = event.key === 'F4' || event.key === '*';
+  if (!up && !down && !move && !remove && !qty) return;
+  if (!state.cart.length) return;
+
+  event.preventDefault();
+  const index = ensureSelected();
+
+  if (qty) return openQtyEdit(index);
+  if (remove) return removeCartLine(index);
+
+  if (move) {
+    const step = event.key === 'ArrowDown' ? 1 : -1;
+    state.selected = Math.min(state.cart.length - 1, Math.max(0, index + step));
+    renderCart();
+    return;
+  }
+
+  const line = state.cart[index];
+  if (!line) return;
+  const step = cartStep(line);
+  if (up) line.qty += step;
+  else if (line.qty > step) line.qty -= step;
+  else return removeCartLine(index);
+  renderCart();
+});
+
+$('#cartList').addEventListener('keydown', (event) => {
+  if (!event.target.classList || !event.target.classList.contains('qty-input')) return;
+  if (event.key === 'Enter') {
+    event.preventDefault();
+    applyQtyInput();
+  } else if (event.key === 'Escape' || event.key === 'Esc') {
+    event.preventDefault();
+    state.qtyEdit = false;
+    renderCart();
+    focusScanner();
+  }
+});
+
+// Clicking somewhere else without pressing Enter gives the typed figure up. The
+// redraw waits a tick so a click on the line's own + or − still lands first.
+$('#cartList').addEventListener('focusout', (event) => {
+  if (!event.target.classList || !event.target.classList.contains('qty-input')) return;
+  setTimeout(() => {
+    if (!state.qtyEdit) return;
+    state.qtyEdit = false;
+    renderCart();
+  }, 0);
+});
 
 $('#clearCartBtn').addEventListener('click', async () => {
   if (!state.cart.length) return;
@@ -666,6 +908,8 @@ async function takeHold(id) {
 async function dropHold(id) {
   const ok = await confirmBox('Delete this frozen sale?', 'It will be gone for good.', 'Yes, delete it');
   if (!ok) return;
+  const allowed = await guardPin('PIN to delete a frozen sale', 'It will be gone for good.');
+  if (!allowed) return;
   try {
     await window.api.deleteHold(id);
   } catch (err) {
@@ -826,7 +1070,9 @@ function renderPicker(query) {
       return `
       <button type="button" class="picker-item" data-id="${esc(p.id)}">
         ${pic}
-        <span class="picker-name">${esc(p.name)}<br /><span class="inv-meta">Stock: ${p.stock}</span></span>
+        <span class="picker-name">${esc(p.name)}${
+          Number(p.favKey) ? ` <span class="fav-key">Ctrl+${Number(p.favKey)}</span>` : ''
+        }<br /><span class="inv-meta">Stock: ${p.stock}</span></span>
         <span class="picker-price">${peso(p.price)}</span>
       </button>`;
     })
@@ -847,6 +1093,57 @@ function pickProduct(id) {
   closeModal('modal-picker');
   addToCart(product);
 }
+
+// The few things that sell all day, in the order of their keys. The dialog stays
+// open while items are pressed so a whole tray can be rung up from one place,
+// and each row says how many are in the cart already.
+function favoriteProducts() {
+  return state.products
+    .filter((p) => Number(p.favKey) > 0 && !p.hidden)
+    .sort((a, b) => Number(a.favKey) - Number(b.favKey));
+}
+
+function renderFavorites() {
+  const list = $('#favList');
+  const items = favoriteProducts();
+  if (!items.length) {
+    list.innerHTML = `<div class="empty-state"><span class="big">⭐</span>No favourite items yet.<br />Give an item a <b>Favourite key</b> in its product form — Inventory, then <b>✏️ Edit</b> — and it appears here.</div>`;
+    return;
+  }
+  list.innerHTML = items
+    .map((p) => {
+      const pic = p.image
+        ? `<img class="thumb" src="${esc(window.api.pictureUrl(p.image))}" alt="" />`
+        : `<div class="thumb thumb-empty">🛒</div>`;
+      const inCart = state.cart.find((line) => line.id === p.id);
+      return `
+      <button type="button" class="picker-item" data-id="${esc(p.id)}">
+        ${pic}
+        <span class="picker-name">${esc(p.name)} <span class="fav-key">Ctrl+${Number(p.favKey)}</span><br /><span class="inv-meta">Stock: ${p.stock}${
+          inCart ? ` · In cart: ${inCart.qty}` : ''
+        }</span></span>
+        <span class="picker-price">${peso(p.price)}</span>
+      </button>`;
+    })
+    .join('');
+}
+
+function openFavorites() {
+  renderFavorites();
+  openModal('modal-favorites');
+}
+
+$('#favBtn').addEventListener('click', openFavorites);
+
+$('#favList').addEventListener('click', (event) => {
+  const button = event.target.closest('.picker-item');
+  if (!button) return;
+  const product = state.products.find((p) => p.id === button.dataset.id);
+  if (!product) return;
+  addToCart(product);
+  // The cart changed, so the counts move on without closing the dialog.
+  renderFavorites();
+});
 
 /* Arrow keys move a highlight through the matches; nothing is added to the cart
    until Enter lands on the highlighted row, so a sale can be rung up without
@@ -980,6 +1277,7 @@ function renderInventory() {
         </div>
         <div class="inv-price">
           ${peso(p.price)}
+          ${Number(p.favKey) ? `<div class="inv-orig"><span class="fav-key">Ctrl+${Number(p.favKey)}</span></div>` : ''}
           ${
             Number(p.originalPrice) > 0
               ? `<div class="inv-orig">Original ${peso(p.originalPrice)}</div>`
@@ -992,19 +1290,17 @@ function renderInventory() {
           }
         </div>
         <div class="stock-box">
-          <button type="button" data-act="minus" aria-label="Less stock">−</button>
-          <div>
-            <span class="stock-num">${p.stock}</span>
-            <span class="stock-flag ${flag}">${stockFlagText(p)}</span>
-          </div>
-          <button type="button" data-act="plus" aria-label="More stock">+</button>
+          <span class="stock-num">${p.stock}</span>
+          <span class="stock-flag ${flag}">${stockFlagText(p)}</span>
         </div>
         <div class="inv-actions">
-          <button type="button" class="btn btn-ghost" data-act="edit">✏️ Edit</button>
-          <button type="button" class="btn btn-ghost" data-act="hide">${
+          <button type="button" class="btn btn-sm btn-ghost" data-act="addqty" title="Type how many are being added">＋ Add quantity</button>
+          <button type="button" class="btn btn-sm btn-ghost" data-act="report" title="See every quantity added and when">📋 Report</button>
+          <button type="button" class="btn btn-sm btn-ghost" data-act="edit">✏️ Edit</button>
+          <button type="button" class="btn btn-sm btn-ghost" data-act="hide">${
             p.hidden ? '👁 Show' : '🙈 Hide'
           }</button>
-          <button type="button" class="btn btn-ghost btn-danger" data-act="delete" aria-label="Delete ${
+          <button type="button" class="btn btn-sm btn-ghost btn-danger" data-act="delete" aria-label="Delete ${
             esc(p.name)
           }">🗑</button>
         </div>
@@ -1214,6 +1510,8 @@ $('#invList').addEventListener('click', async (event) => {
   if (!product) return;
 
   if (button.dataset.act === 'edit') return openProductForm(product);
+  if (button.dataset.act === 'addqty') return openStockAdd(product);
+  if (button.dataset.act === 'report') return openStockReport(product);
 
   if (button.dataset.act === 'hide') {
     const hidden = !product.hidden;
@@ -1236,6 +1534,11 @@ $('#invList').addEventListener('click', async (event) => {
       'Yes, delete'
     );
     if (!ok) return;
+    const allowed = await guardPin(
+      'PIN to delete an item',
+      `${product.name} will be removed from your inventory.`
+    );
+    if (!allowed) return;
     await window.api.deleteProduct(product.id);
     state.products = state.products.filter((p) => p.id !== product.id);
     renderInventory();
@@ -1244,13 +1547,121 @@ $('#invList').addEventListener('click', async (event) => {
     return;
   }
 
-  const delta = button.dataset.act === 'plus' ? 1 : -1;
-  if (product.stock + delta < 0) return;
-  product.stock += delta;
-  await window.api.saveProduct(product);
-  renderInventory();
-  toast(`${product.name}: stock is now ${product.stock}`);
 });
+
+/* ------------------------------------------------- add quantity and report */
+// Stock goes back on the shelf in one place only: the database adds the amount
+// and records it together, then hands back the product with its new figure.
+async function addQuantity(product, qty) {
+  const saved = await window.api.addStock(product.id, qty);
+  const index = state.products.findIndex((p) => p.id === saved.id);
+  if (index >= 0) state.products[index] = saved;
+  renderInventory();
+  toast(`${saved.name}: added ${qty} — stock is now ${saved.stock}`);
+  return saved;
+}
+
+let stockAddId = null;
+
+// The product name and the arithmetic, so the quantity box can be filled in
+// with confidence instead of counting on fingers.
+function stockAddHint() {
+  const product = state.products.find((p) => p.id === stockAddId);
+  if (!product) return;
+  const typed = Math.round(Number($('#stockAddQty').value));
+  const adding = typed >= 1 ? typed : 0;
+  $('#stockAddNow').textContent = `In stock now: ${product.stock}${
+    adding ? ` — after adding: ${product.stock + adding}` : ''
+  }`;
+}
+
+function openStockAdd(product) {
+  stockAddId = product.id;
+  // The picture is the quickest way to be sure the row being restocked is the
+  // right one — two brands of the same size can look identical by name alone.
+  const pic = $('#stockAddPic');
+  const empty = $('#stockAddPicEmpty');
+  if (product.image) {
+    pic.src = window.api.pictureUrl(product.image);
+    pic.hidden = false;
+    empty.hidden = true;
+  } else {
+    pic.removeAttribute('src');
+    pic.hidden = true;
+    empty.hidden = false;
+  }
+  $('#stockAddProduct').textContent = product.name;
+  $('#stockAddQty').value = '';
+  stockAddHint();
+  openModal('modal-stock-add');
+  $('#stockAddQty').focus();
+}
+
+$('#stockAddQty').addEventListener('input', stockAddHint);
+
+$('#stockAddForm').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const product = state.products.find((p) => p.id === stockAddId);
+  if (!product) return;
+  const qty = Math.round(Number($('#stockAddQty').value));
+  if (!(qty >= 1)) {
+    beep('bad');
+    toast('Type how many you are adding — 1 or more.', { error: true });
+    $('#stockAddQty').focus();
+    return;
+  }
+  try {
+    await addQuantity(product, qty);
+    closeModal('modal-stock-add');
+    beep('done');
+  } catch (err) {
+    beep('bad');
+    toast(errText(err), { error: true, duration: 7000 });
+  }
+});
+
+function restockWhen(iso) {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toLocaleString('en-PH', { dateStyle: 'medium', timeStyle: 'short' });
+}
+
+// When and how many were added to one product, newest first.
+async function openStockReport(product) {
+  const list = $('#stockReportList');
+  const sum = $('#stockReportSum');
+  $('#stockReportProduct').textContent = product.name;
+  sum.textContent = '';
+  list.innerHTML = '<div class="empty-state">Loading…</div>';
+  openModal('modal-stock-report');
+  try {
+    const rows = await window.api.stockHistory(product.id);
+    if (!rows.length) {
+      sum.innerHTML = `<span>In stock now: <b>${product.stock}</b></span>`;
+      list.innerHTML = `<div class="empty-state"><span class="big">📦</span>No quantity has been added to ${esc(
+        product.name
+      )} yet.<br />Press <b>＋ Add quantity</b> when a delivery arrives.</div>`;
+      return;
+    }
+    const total = rows.reduce((n, row) => n + (Number(row.qty) || 0), 0);
+    sum.innerHTML = `<span><b>${total}</b> added in ${rows.length} ${
+      rows.length === 1 ? 'entry' : 'entries'
+    }</span><span>In stock now: <b>${product.stock}</b></span>`;
+    list.innerHTML = rows
+      .map(
+        (row) => `
+      <div class="stock-report-row">
+        <span class="stock-report-when">${esc(restockWhen(row.at))}</span>
+        <span class="stock-report-qty">+${Number(row.qty) || 0}</span>
+      </div>`
+      )
+      .join('');
+  } catch (err) {
+    list.innerHTML = '';
+    beep('bad');
+    toast(errText(err), { error: true, duration: 7000 });
+  }
+}
 
 /* ----------------------------------------------------------- product form */
 function setPreview(filename) {
@@ -1307,6 +1718,7 @@ function openProductForm(product, scanBarcode) {
   updateBundleForm();
   $('#pStock').value = product ? product.stock : '';
   $('#pLow').value = product && product.lowStock != null ? product.lowStock : state.settings.lowStock;
+  $('#pFavKey').value = String(product && product.favKey ? product.favKey : 0);
   $('#deleteProductBtn').hidden = !product;
   $('#picUrl').value = '';
   $('#picQuery').value = product && product.name ? product.name : $('#pName').value;
@@ -1337,6 +1749,7 @@ function resetProductForm() {
   updateBundleForm();
   $('#pStock').value = '';
   $('#pLow').value = state.settings.lowStock == null ? '' : state.settings.lowStock;
+  $('#pFavKey').value = '0';
   $('#deleteProductBtn').hidden = true;
   $('#picUrl').value = '';
   $('#picQuery').value = '';
@@ -1394,6 +1807,7 @@ $('#productForm').addEventListener('submit', async (event) => {
     bundlePrice: bundleOn ? Number($('#pPrice').value) || 0 : 0,
     stock: $('#pStock').value || 0,
     lowStock: $('#pLow').value,
+    favKey: Number($('#pFavKey').value) || 0,
     image: state.editingImage,
   };
   try {
@@ -1401,6 +1815,13 @@ $('#productForm').addEventListener('submit', async (event) => {
     const index = state.products.findIndex((p) => p.id === saved.id);
     if (index >= 0) state.products[index] = saved;
     else state.products.push(saved);
+    // Saving a key takes it off whichever item held it, here in memory as well
+    // as in the database.
+    if (saved.favKey) {
+      state.products.forEach((p) => {
+        if (p.id !== saved.id && Number(p.favKey) === Number(saved.favKey)) p.favKey = 0;
+      });
+    }
     const wasNew = !state.editingId;
     renderInventory();
     renderCart();
@@ -2217,6 +2638,11 @@ async function voidSale(sale) {
     'Yes, void it'
   );
   if (!ok) return;
+  const allowed = await guardPin(
+    'PIN to void a sale',
+    `${peso(sale.total)} — its ${sale.count || 0} item(s) go back into the inventory.`
+  );
+  if (!allowed) return;
   try {
     const result = await window.api.voidSale(sale.id);
     sale.voided = true;
@@ -2418,6 +2844,11 @@ $('#gcashList').addEventListener('click', async (event) => {
       'Yes, delete'
     );
     if (!ok) return;
+    const allowed = await guardPin(
+      'PIN to delete a GCash record',
+      `${moneyIn ? 'Cash in' : 'Cash out'} of ${peso(record.amount)} on ref ${record.reference}.`
+    );
+    if (!allowed) return;
     try {
       await window.api.deleteGcash(record.id);
       state.gcash = (state.gcash || []).filter((r) => r.id !== record.id);
@@ -2565,18 +2996,53 @@ function autoBackupNote() {
 $('#sAutoBackup').addEventListener('change', autoBackupNote);
 $('#sBackupKeep').addEventListener('input', autoBackupNote);
 
-$('#settingsBtn').addEventListener('click', () => {
+$('#settingsBtn').addEventListener('click', async () => {
   $('#sStoreName').value = state.settings.storeName;
   $('#sLowStock').value = state.settings.lowStock;
   $('#sAutoBackup').checked = !!state.settings.autoBackup;
   $('#sBackupKeep').value = state.settings.backupKeep;
+  $('#sVoidPin').value = '';
+  $('#sVoidPinOff').checked = false;
   autoBackupNote();
+  let pin = { set: false };
+  try {
+    pin = await window.api.voidPinStatus();
+  } catch (err) {
+    pin = { set: false };
+  }
+  $('#pinNote').textContent = pin.set
+    ? 'A PIN is set: it is asked for before a sale is voided or a record is deleted. Type a new one to change it.'
+    : 'No PIN yet, so anyone at the counter can void a sale or delete a record. Type 4 to 8 digits and press Save to set one.';
   openModal('modal-settings');
   setTimeout(() => $('#sStoreName').focus(), 30);
 });
 
 $('#settingsForm').addEventListener('submit', async (event) => {
   event.preventDefault();
+  // The PIN is saved with the same Save button, so one trip to Settings is all
+  // it takes. An empty box keeps whatever is stored.
+  const newPin = $('#sVoidPin').value.trim();
+  const removePin = $('#sVoidPinOff').checked;
+  if (newPin && removePin) {
+    beep('bad');
+    toast('Type a new PIN or tick Remove the PIN — not both.', { error: true });
+    return;
+  }
+  if (newPin && !/^\d{4,8}$/.test(newPin)) {
+    beep('bad');
+    toast('The PIN must be 4 to 8 digits.', { error: true });
+    $('#sVoidPin').focus();
+    return;
+  }
+  try {
+    if (newPin) await window.api.setVoidPin(newPin);
+    else if (removePin) await window.api.setVoidPin('');
+  } catch (err) {
+    beep('bad');
+    toast(errText(err), { error: true, duration: 7000 });
+    return;
+  }
+  const pinChanged = !!(newPin || removePin);
   state.settings = await window.api.saveSettings({
     storeName: $('#sStoreName').value,
     lowStock: $('#sLowStock').value,
@@ -2586,7 +3052,7 @@ $('#settingsForm').addEventListener('submit', async (event) => {
   $('#storeName').textContent = state.settings.storeName;
   closeModal('modal-settings');
   renderInventory();
-  toast('Settings saved.');
+  toast(pinChanged ? 'Settings saved, and the PIN with them.' : 'Settings saved.');
 });
 
 $('#muteBtn').addEventListener('click', () => {
