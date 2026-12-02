@@ -38,6 +38,12 @@ const state = {
   gcashIn: 0,
   gcashOut: 0,
   gcashFee: 0,
+  money: [],
+  moneySources: [],
+  moneyIn: 0,
+  moneyOut: 0,
+  credit: [],
+  creditPayments: [],
   cart: [],
   // The cart line the keyboard shortcuts work on, and whether its quantity box
   // is open for typing an exact figure.
@@ -1026,6 +1032,8 @@ function showScreen(name) {
   if (name === 'inventory') renderInventory();
   if (name === 'history') refreshHistory();
   if (name === 'gcash') refreshGcash();
+  if (name === 'money') renderMoney();
+  if (name === 'credit') renderCredit();
   if (name === 'reports') {
     if (!$('#repFrom').value || !$('#repTo').value) setReportPreset('month');
     else renderReports();
@@ -2280,17 +2288,25 @@ document.addEventListener('keydown', (event) => {
 // so a double tap (or F1 pressed twice) cannot ring the same sale twice.
 let finishingSale = false;
 
-async function bookSale(paid) {
+async function bookSale(paid, options = {}) {
   const total = cartTotal();
-  if (finishingSale || !state.cart.length || !(total > 0) || !(paid >= total)) return;
+  const onCredit = !!options.credit;
+  const customer = onCredit ? String(options.customer || '').trim() : '';
+  if (finishingSale || !state.cart.length || !(total > 0)) return;
+  if (onCredit ? customer.length < 2 : !(paid >= total)) return;
   finishingSale = true;
   $('#finishBtn').disabled = true;
   $('#completeSaleBtn').disabled = true;
+  $('#utangSubmitBtn').disabled = true;
 
   try {
     const sale = await window.api.createSale({
       items: state.cart.map((line) => ({ id: line.id, qty: line.qty })),
-      paid,
+      // A charged sale keeps whatever was handed over as a part payment; the
+      // rest is written onto the customer's utang.
+      paid: onCredit ? Math.min(paid, total) : paid,
+      credit: onCredit,
+      customer,
     });
     state.sales.unshift(sale);
     const byId = new Map(state.products.map((p) => [p.id, p]));
@@ -2301,8 +2317,18 @@ async function bookSale(paid) {
     state.cart = [];
     renderCart();
     closeModal('modal-pay');
+    closeModal('modal-utang');
     showReceipt(sale, true);
     updateToday();
+    if (onCredit) {
+      await loadCredit();
+      toast(
+        sale.owed > 0
+          ? `Charged to ${customer}: ${peso(sale.owed)} to pay`
+          : `${customer} paid it all — nothing was added to the utang list.`,
+        { duration: 8000 }
+      );
+    }
     beep('done');
     flash(true);
   } catch (err) {
@@ -2311,6 +2337,7 @@ async function bookSale(paid) {
     finishingSale = false;
     renderCart();
     renderPayment();
+    $('#utangSubmitBtn').disabled = false;
   }
 }
 
@@ -2320,6 +2347,63 @@ async function finishSale() {
 }
 
 $('#finishBtn').addEventListener('click', finishSale);
+
+/* ------------------------------------------------------ charging as utang */
+// The customer cannot pay now, so the sale is written against their name. The
+// items leave the shelf immediately; whatever they hand over today is money
+// taken today, and the rest waits on the Utang screen.
+function customerNames() {
+  const names = new Set();
+  for (const row of state.credit || []) names.add(row.customer);
+  for (const sale of state.sales || []) if (sale.credit && sale.customer) names.add(sale.customer);
+  return [...names].filter(Boolean).sort((a, b) => a.localeCompare(b));
+}
+
+function utangValues() {
+  const total = cartTotal();
+  const paid = Math.min(total, Math.max(0, Math.round((Number($('#utangPaidNow').value) || 0) * 100) / 100));
+  return { total, paid, owed: Math.round((total - paid) * 100) / 100 };
+}
+
+function renderUtangHint() {
+  const { total, paid, owed } = utangValues();
+  $('#utangTotal').textContent = peso(total);
+  $('#utangBalance').textContent = peso(owed);
+  $('#utangHint').textContent =
+    owed <= 0
+      ? 'Paid in full — nothing will be added to the utang list.'
+      : paid > 0
+        ? `${peso(paid)} now, ${peso(owed)} to pay later.`
+        : `The whole ${peso(total)} goes on the list for this name.`;
+}
+
+function openUtang() {
+  if (!state.cart.length) return;
+  $('#utangName').value = '';
+  $('#utangPaidNow').value = '';
+  $('#utangNames').innerHTML = customerNames()
+    .map((name) => `<option value="${esc(name)}"></option>`)
+    .join('');
+  renderUtangHint();
+  closeModal('modal-pay');
+  openModal('modal-utang');
+  setTimeout(() => $('#utangName').focus(), 30);
+}
+
+$('#utangOpenBtn').addEventListener('click', openUtang);
+$('#utangPaidNow').addEventListener('input', renderUtangHint);
+
+$('#utangForm').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const customer = $('#utangName').value.trim();
+  if (customer.length < 2) {
+    $('#utangHint').textContent = 'Type the name of the customer.';
+    $('#utangName').focus();
+    return;
+  }
+  const { paid } = utangValues();
+  await bookSale(paid, { credit: true, customer });
+});
 
 /* -------------------------------------------------------------- receipts */
 function receiptHtml(sale) {
@@ -2353,8 +2437,14 @@ function receiptHtml(sale) {
     ${lines}
     <div class="receipt-rule"></div>
     <div class="receipt-line big"><span>TOTAL</span><span>${peso(sale.total)}</span></div>
-    <div class="receipt-line"><span>Cash given</span><span>${peso(sale.paid)}</span></div>
-    <div class="receipt-line"><span>Change</span><span>${peso(sale.change)}</span></div>
+    ${
+      sale.credit
+        ? `<div class="receipt-line"><span>UTANG — ${esc(sale.customer)}</span><span></span></div>
+    <div class="receipt-line"><span>Paid now</span><span>${peso(sale.paid)}</span></div>
+    <div class="receipt-line"><span>${sale.owed > 0 ? 'Still to pay' : 'Paid in full'}</span><span>${peso(sale.owed || 0)}</span></div>`
+        : `<div class="receipt-line"><span>Cash given</span><span>${peso(sale.paid)}</span></div>
+    <div class="receipt-line"><span>Change</span><span>${peso(sale.change)}</span></div>`
+    }
     <div class="receipt-thanks">Salamat po! Please come again.</div>`;
 }
 
@@ -2384,13 +2474,25 @@ function isToday(iso) {
   );
 }
 
+// Money the till actually took for a sale. A sale charged to a name only hands
+// over what was paid at the counter, so the rest of it is never counted as
+// money taken — it is added later, when the customer pays.
+function saleCash(sale) {
+  if (!sale) return 0;
+  if (!sale.credit) return Number(sale.total) || 0;
+  return Math.max(0, Math.min(Number(sale.paid) || 0, Number(sale.total) || 0));
+}
+
 function updateToday() {
   // A voided sale never happened as far as the day's takings go, so it is left
-  // out of every figure here and in the header.
+  // out of every figure here and in the header. Money collected on utang counts
+  // on the day it was handed over.
   const today = state.sales.filter((s) => !s.voided && isToday(s.at));
-  $('#todayTotal').textContent = peso(today.reduce((sum, s) => sum + s.total, 0));
+  const fromSales = today.reduce((sum, s) => sum + saleCash(s), 0);
+  const money = Math.round((fromSales + creditCollectedToday()) * 100) / 100;
+  $('#todayTotal').textContent = peso(money);
   $('#statSales').textContent = String(today.length);
-  $('#statTotal').textContent = peso(today.reduce((sum, s) => sum + s.total, 0));
+  $('#statTotal').textContent = peso(money);
   $('#statItems').textContent = String(today.reduce((sum, s) => sum + (s.count || 0), 0));
 
   // Profit only counts the sales that know what they cost. Selling an item with
@@ -2467,7 +2569,11 @@ function histDayHtml(key, sales) {
   const onDay = sales.filter((sale) => dayKey(sale.at) === key);
   const live = onDay.filter((sale) => !sale.voided);
   const voided = onDay.length - live.length;
-  const money = live.reduce((sum, sale) => sum + sale.total, 0);
+  // Utang collected on that day is money in the drawer for it, even though the
+  // sale it belongs to was rung up earlier.
+  const money = Math.round(
+    (live.reduce((sum, sale) => sum + saleCash(sale), 0) + (creditByDay().get(key) || 0)) * 100
+  ) / 100;
   return `
     <div class="hist-day">
       <div class="hist-day-name">${esc(dayLabel(key))}</div>
@@ -2501,9 +2607,11 @@ function histRowHtml(sale) {
         <div class="hist-when">${when}</div>
         <div class="hist-items">${histItemsText(sale)}${
           sale.voided ? '<span class="void-tag">Voided</span>' : ''
-        }</div>
+        }${sale.credit ? `<span class="void-tag utang-tag">Utang — ${esc(sale.customer)}</span>` : ''}</div>
         <div class="hist-money">
-          <div class="hist-total">${peso(sale.total)}</div>
+          <div class="hist-total">${peso(saleCash(sale))}${
+            sale.credit ? `<span class="utang-note">of ${peso(sale.total)}</span>` : ''
+          }</div>
           ${
             !sale.voided && saleHasCost(sale)
               ? `<div class="hist-profit">${saleProfit(sale) < 0 ? '−' : ''}${peso(
@@ -2653,6 +2761,8 @@ async function voidSale(sale) {
     // Stock moved on the main side, so the inventory in memory is now stale.
     state.products = (await window.api.listProducts()) || [];
     renderInventory();
+    // A charged sale takes its utang off the ledger with it.
+    await loadCredit();
     renderHistory();
     updateToday();
     beep('done');
@@ -2974,6 +3084,171 @@ $('#gcashFundForm').addEventListener('submit', async (event) => {
   }
 });
 
+/* ----------------------------------------------------------------- money */
+// What the store is holding, kept by where it came from: the shop's counter,
+// GCash, the food business. Each source has a balance — everything put in for
+// that source, less everything taken out — and every entry is listed underneath,
+// newest first, so a figure typed wrongly can be seen and deleted.
+let moneyType = 'in';
+
+function moneyWhen(iso) {
+  const when = new Date(iso);
+  return isToday(iso)
+    ? when.toLocaleTimeString('en-PH', { timeStyle: 'short' })
+    : when.toLocaleString('en-PH', { dateStyle: 'medium', timeStyle: 'short' });
+}
+
+function renderMoney() {
+  const sources = state.moneySources || [];
+  const total = Math.round(sources.reduce((sum, row) => sum + row.balance, 0) * 100) / 100;
+  $('#moneyTotal').textContent = peso(total);
+  $('#moneySources').textContent = String(sources.length);
+  $('#moneyIn').textContent = peso(state.moneyIn);
+  $('#moneyOut').textContent = peso(state.moneyOut);
+
+  // One card per source: what it is worth now. Pressing a card fills the form
+  // with that source, so a new figure for the same place takes one click.
+  $('#moneySourceCards').innerHTML = sources
+    .map(
+      (row) => `
+      <button
+        type="button"
+        class="money-source-card ${row.balance < 0 ? 'negative' : ''}"
+        data-source="${esc(row.source)}"
+        title="Add money for ${esc(row.source)}"
+      >
+        <span class="money-source-name">${esc(row.source)}</span>
+        <span class="money-source-balance">${peso(row.balance)}</span>
+        <span class="money-source-note">${row.entries} ${row.entries === 1 ? 'entry' : 'entries'}</span>
+      </button>`
+    )
+    .join('');
+
+  // Sources already used are offered in the box, so the same name is spelled
+  // the same way every time and its money stays on one line.
+  $('#moneySourceList').innerHTML = sources
+    .map((row) => `<option value="${esc(row.source)}"></option>`)
+    .join('');
+
+  const list = $('#moneyList');
+  if (!state.money.length) {
+    list.innerHTML = `<div class="empty-state"><span class="big">💰</span>No money recorded yet.<br />Add what the store holds — from the shop, from GCash, or from the food business.</div>`;
+    return;
+  }
+  list.innerHTML = state.money
+    .map((row) => {
+      const moneyIn = row.type !== 'out';
+      return `
+      <div class="money-row ${moneyIn ? 'is-in' : 'is-out'}" data-id="${esc(row.id)}">
+        <div class="money-when">${moneyWhen(row.at)}</div>
+        <div class="money-source">${esc(row.source)}</div>
+        <div class="money-note">${esc(row.note || '')}</div>
+        <div class="money-amount ${moneyIn ? '' : 'is-out'}">${moneyIn ? '+' : '−'}${peso(
+        row.amount
+      )}</div>
+        <div class="money-actions">
+          <button
+            type="button"
+            class="btn btn-ghost btn-sm btn-danger"
+            data-act="delete"
+            aria-label="Delete this ${moneyIn ? 'money in' : 'money out'} of ${peso(row.amount)}"
+          >✕ Delete</button>
+        </div>
+      </div>`;
+    })
+    .join('');
+}
+
+// The balances and today's figures come from the database, which adds up every
+// entry; the list below is only the newest page of them.
+async function loadMoney() {
+  try {
+    const today = dayBounds(localIsoDate(new Date()));
+    const data = await window.api.moneyOverview(today.from, today.to);
+    state.money = (data && data.rows) || [];
+    state.moneySources = (data && data.sources) || [];
+    state.moneyIn = Number(data && data.todayIn) || 0;
+    state.moneyOut = Number(data && data.todayOut) || 0;
+    renderMoney();
+  } catch (err) {
+    toast(err.message || 'The money list could not be read.', { error: true, duration: 7000 });
+  }
+}
+
+$('#moneyTypes').addEventListener('click', (event) => {
+  const button = event.target.closest('button[data-type]');
+  if (!button) return;
+  moneyType = button.dataset.type;
+  $$('#moneyTypes .gcash-chip').forEach((chip) => chip.classList.toggle('active', chip === button));
+  $('#moneyAmount').focus();
+});
+
+$('#moneySourceCards').addEventListener('click', (event) => {
+  const card = event.target.closest('button[data-source]');
+  if (!card) return;
+  $('#moneySource').value = card.dataset.source;
+  $('#moneyAmount').focus();
+});
+
+$('#moneyForm').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const save = $('#moneyForm button[type="submit"]');
+  save.disabled = true;
+  try {
+    const record = await window.api.createMoney({
+      type: moneyType,
+      source: $('#moneySource').value,
+      amount: $('#moneyAmount').value,
+      note: $('#moneyNote').value,
+    });
+    $('#moneyAmount').value = '';
+    $('#moneyNote').value = '';
+    await loadMoney();
+    beep('done');
+    toast(
+      `${record.type === 'out' ? 'Money out' : 'Money in'} of ${peso(record.amount)} saved for ${
+        record.source
+      }.`
+    );
+    $('#moneyAmount').focus();
+  } catch (err) {
+    beep('bad');
+    toast(err.message || 'The money entry could not be saved.', { error: true, duration: 7000 });
+  } finally {
+    save.disabled = false;
+  }
+});
+
+$('#moneyList').addEventListener('click', async (event) => {
+  const button = event.target.closest('button[data-act="delete"]');
+  if (!button) return;
+  const row = button.closest('.money-row');
+  const record = row && state.money.find((r) => r.id === row.dataset.id);
+  if (!record) return;
+  const moneyIn = record.type !== 'out';
+  const ok = await confirmBox(
+    'Delete this money entry?',
+    `${moneyIn ? 'Money in' : 'Money out'} of ${peso(record.amount)} for ${
+      record.source
+    } will be removed, and that source's balance will change. This cannot be undone.`,
+    'Yes, delete'
+  );
+  if (!ok) return;
+  const allowed = await guardPin(
+    'PIN to delete a money entry',
+    `${moneyIn ? 'Money in' : 'Money out'} of ${peso(record.amount)} for ${record.source}.`
+  );
+  if (!allowed) return;
+  try {
+    await window.api.deleteMoney(record.id);
+    state.money = state.money.filter((r) => r.id !== record.id);
+    await loadMoney();
+    toast(`Deleted the money ${moneyIn ? 'in' : 'out'} of ${peso(record.amount)}.`);
+  } catch (err) {
+    toast(err.message || 'That money entry could not be deleted.', { error: true, duration: 7000 });
+  }
+});
+
 /* --------------------------------------------------------------- settings */
 // Says in plain words whether the app is copying itself, and when it last did.
 // It reads the boxes above it, so switching the box changes the sentence at once.
@@ -3278,7 +3553,9 @@ function aggregateReport(sales, products, from, to) {
 
   for (const sale of live) {
     const profit = saleHasCost(sale) ? saleProfit(sale) : null;
-    totals.revenue += sale.total || 0;
+    // A sale charged to a name counts only what was paid at the counter; the
+    // rest is utang, and is added to the report when it is collected.
+    totals.revenue += saleCash(sale);
     totals.items += sale.count || 0;
     if (profit !== null) {
       totals.profit += profit;
@@ -3289,13 +3566,13 @@ function aggregateReport(sales, products, from, to) {
     const dayKey = localIsoDate(when);
     const day = byDay.get(dayKey) || { count: 0, revenue: 0, profit: 0 };
     day.count += 1;
-    day.revenue += sale.total || 0;
+    day.revenue += saleCash(sale);
     if (profit !== null) day.profit += profit;
     byDay.set(dayKey, day);
 
     const hour = byHour[when.getHours()];
     hour.count += 1;
-    hour.revenue += sale.total || 0;
+    hour.revenue += saleCash(sale);
 
     for (const line of sale.items || []) {
       const qty = Number(line.qty) || 0;
@@ -3467,6 +3744,9 @@ function reportHtml({ from, to, data, storeName }) {
     ? `about ${peso(data.average)} a sale`
     : 'nothing sold in this range';
   const profitNote = data.hasCost ? 'after what you paid' : 'no original prices yet';
+  // Utang is added as it is collected, never when the sale is charged.
+  const utangPaid = Math.round((data.creditPaid || 0) * 100) / 100;
+  const taken = Math.round((data.totals.revenue + utangPaid) * 100) / 100;
   const busiest =
     data.byHour[data.busiest] && data.byHour[data.busiest].count
       ? `<span class="sub">Busiest at ${hourLabel(data.busiest)}</span>`
@@ -3558,13 +3838,18 @@ function reportHtml({ from, to, data, storeName }) {
   <section class="till">
     <div class="till-taken">
       <span class="till-label">Money taken</span>
-      <span class="till-money">${peso(data.totals.revenue)}</span>
+      <span class="till-money">${peso(taken)}</span>
       <span class="till-average">${esc(average)}</span>
     </div>
     <dl class="till-facts">
       <div><dt>Sales</dt><dd>${data.totals.count}</dd></div>
       <div><dt>Items sold</dt><dd>${data.totals.items}</dd></div>
       <div><dt>Money for change</dt><dd>${peso(data.moneyForChange || 0)}</dd></div>
+      ${
+        utangPaid > 0
+          ? `<div><dt>Utang paid</dt><dd>${peso(utangPaid)}</dd></div>`
+          : ''
+      }
       <div><dt>Profit</dt><dd>${data.hasCost ? peso(data.totals.profit) : dash}<span class="fact-note">${esc(profitNote)}</span></dd></div>
     </dl>
   </section>
@@ -3601,10 +3886,342 @@ function reportHtml({ from, to, data, storeName }) {
       : ''
   }
 
-  <p class="foot">Made by Sari-Sari POS from the sales recorded in this app. Voided sales are kept out of every figure above.</p>
+  <p class="foot">Made by Sari-Sari POS from the sales recorded in this app. Voided sales are kept out of every figure above. A sale charged to a name (utang) counts only what was paid at the counter; the rest is added when it is collected, and the Utang screen lists who still owes what.</p>
 </body>
 </html>`;
 }
+
+/* ----------------------------------------------------------------- utang */
+// A sale charged to a name. The items leave the shelf at once, the customer pays
+// what they can, and the rest waits here: nothing unpaid is ever counted as
+// money taken, a part payment adds to the day's takings on the day it is handed
+// over, and this screen is the list of who still owes what, oldest first.
+const creditFilter = { text: '' };
+
+function creditByDay() {
+  const byDay = new Map();
+  for (const payment of state.creditPayments || []) {
+    const key = dayKey(payment.at);
+    const before = byDay.get(key) || 0;
+    byDay.set(key, Math.round((before + (Number(payment.amount) || 0)) * 100) / 100);
+  }
+  return byDay;
+}
+
+function creditCollectedToday() {
+  return creditByDay().get(dayKey(new Date().toISOString())) || 0;
+}
+
+// Only what is still owed: a name whose utang is settled leaves this list, so
+// what is left is exactly what has to be collected.
+function outstandingCredit() {
+  return (state.credit || []).filter((row) => row.balance > 0.004);
+}
+
+function creditShown() {
+  const q = creditFilter.text;
+  return outstandingCredit().filter((row) => !q || row.customer.toLowerCase().includes(q));
+}
+
+// One block per name, and the names ordered by their oldest unpaid utang — the
+// order the shop goes collecting in.
+function creditPeople(rows) {
+  const people = new Map();
+  for (const row of rows) {
+    const person = people.get(row.customer) || {
+      name: row.customer,
+      rows: [],
+      owed: 0,
+      oldest: row.at,
+    };
+    person.rows.push(row);
+    person.owed = Math.round((person.owed + row.balance) * 100) / 100;
+    if (row.at < person.oldest) person.oldest = row.at;
+    people.set(row.customer, person);
+  }
+  return [...people.values()].sort(
+    (a, b) => a.oldest.localeCompare(b.oldest) || a.name.localeCompare(b.name)
+  );
+}
+
+function creditDayText(iso) {
+  return new Date(iso).toLocaleDateString('en-PH', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  });
+}
+
+function renderCreditStats() {
+  const rows = outstandingCredit();
+  const owed = rows.reduce((sum, row) => sum + row.balance, 0);
+  const people = new Set(rows.map((row) => row.customer));
+  const oldest = rows.reduce((first, row) => (!first || row.at < first ? row.at : first), '');
+  $('#creditOwed').textContent = peso(owed);
+  $('#creditPeople').textContent = String(people.size);
+  $('#creditToday').textContent = peso(creditCollectedToday());
+  $('#creditOldest').textContent = oldest ? creditDayText(oldest) : '—';
+}
+
+function renderCredit() {
+  if (!$('#creditList')) return;
+  renderCreditStats();
+  const rows = creditShown();
+  $('#creditNote').textContent = creditFilter.text
+    ? `${rows.length} utang from “${creditFilter.text}”`
+    : rows.length
+      ? 'Oldest name first'
+      : '';
+  const list = $('#creditList');
+  if (!rows.length) {
+    list.innerHTML = `<div class="empty-state"><span class="big">📒</span>${
+      creditFilter.text
+        ? 'No utang under that name.'
+        : 'Nobody owes anything.<br />A sale charged to a customer lands here.'
+    }</div>`;
+    return;
+  }
+  list.innerHTML = creditPeople(rows)
+    .map(
+      (person) => `
+      <div class="credit-person">
+        <div class="credit-person-head">
+          <div class="credit-name">${esc(person.name)}</div>
+          <div class="credit-owed">${peso(person.owed)}<span class="credit-owed-note">still to collect</span></div>
+        </div>
+        <div class="credit-rows">
+          ${person.rows
+            .map(
+              (row) => `
+            <div class="credit-row">
+              <span class="credit-when">${creditDayText(row.at)}${
+                row.payments ? ` · ${row.payments} payment(s)` : ''
+              }</span>
+              <span class="credit-money">${peso(row.amount)}${
+                row.paid > 0 ? `<span class="credit-paid">paid ${peso(row.paid)}</span>` : ''
+              }</span>
+              <span class="credit-left">${peso(row.balance)}</span>
+              <button type="button" class="btn btn-sm btn-green" data-pay="${esc(row.id)}">💵 Pay</button>
+            </div>`
+            )
+            .join('')}
+        </div>
+      </div>`
+    )
+    .join('');
+}
+
+async function loadCredit() {
+  try {
+    const [rows, payments] = await Promise.all([
+      window.api.listCredit(),
+      window.api.creditPayments(2000),
+    ]);
+    state.credit = rows || [];
+    state.creditPayments = payments || [];
+  } catch (err) {
+    toast(errText(err), { error: true, duration: 7000 });
+  }
+  renderCredit();
+  updateToday();
+}
+
+$('#creditSearch').addEventListener('input', () => {
+  creditFilter.text = $('#creditSearch').value.trim().toLowerCase();
+  renderCredit();
+});
+
+// Paying a debt: the box starts at what is still owed, so a customer clearing it
+// is one Enter away; a smaller figure is recorded as a part payment.
+let payingCredit = null;
+
+function openCreditPay(id) {
+  const row = (state.credit || []).find((entry) => entry.id === id);
+  if (!row) return;
+  payingCredit = row;
+  $('#creditPayWho').textContent = `${row.customer} — utang from ${creditDayText(row.at)}.`;
+  $('#creditPayOwed').textContent = peso(row.balance);
+  $('#creditPayAmount').value = String(row.balance);
+  $('#creditPayLeft').textContent = '';
+  openModal('modal-credit-pay');
+  setTimeout(() => {
+    $('#creditPayAmount').focus();
+    $('#creditPayAmount').select();
+  }, 30);
+}
+
+$('#creditList').addEventListener('click', (event) => {
+  const button = event.target.closest('button[data-pay]');
+  if (button) openCreditPay(button.dataset.pay);
+});
+
+$('#creditPayAmount').addEventListener('input', () => {
+  if (!payingCredit) return;
+  const giving = Math.max(0, Number($('#creditPayAmount').value) || 0);
+  const left = Math.round((payingCredit.balance - giving) * 100) / 100;
+  $('#creditPayLeft').textContent =
+    left > 0 ? `${peso(left)} will still be owed` : 'This clears the utang';
+});
+
+$('#creditPayForm').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  if (!payingCredit) return;
+  const amount = Math.round((Number($('#creditPayAmount').value) || 0) * 100) / 100;
+  if (!(amount > 0)) {
+    $('#creditPayLeft').textContent = 'Type how much was paid.';
+    return;
+  }
+  const button = event.target.querySelector('button[type="submit"]');
+  button.disabled = true;
+  try {
+    const result = await window.api.payCredit(payingCredit.id, amount);
+    closeModal('modal-credit-pay');
+    payingCredit = null;
+    await loadCredit();
+    renderHistory();
+    // The money collected today belongs in today's takings and in the report.
+    if ($('#repFrom').value && $('#repTo').value) renderReports();
+    beep('done');
+    toast(
+      result.balance > 0
+        ? `${result.customer} paid ${peso(result.amount)} — ${peso(result.balance)} still to pay.`
+        : `${result.customer}'s utang is fully paid.`,
+      { duration: 8000 }
+    );
+  } catch (err) {
+    beep('bad');
+    $('#creditPayLeft').textContent = errText(err);
+  } finally {
+    button.disabled = false;
+  }
+});
+
+// The printable list: who still owes what, oldest first, in the same tally-book
+// setting as the other reports.
+function creditPdfHtml(rows, storeName, note) {
+  const people = creditPeople(rows);
+  const owed = Math.round(rows.reduce((sum, row) => sum + row.balance, 0) * 100) / 100;
+  const generated = new Date().toLocaleString('en-PH', { dateStyle: 'medium', timeStyle: 'short' });
+  const groups = people.length
+    ? people
+        .map(
+          (person) => `
+    <tbody>
+      <tr class="person">
+        <td colspan="2"><b>${esc(person.name)}</b></td>
+        <td class="num" colspan="3"><b>${peso(person.owed)}</b></td>
+      </tr>
+      ${person.rows
+        .map(
+          (row) => `
+      <tr>
+        <td class="when">${esc(creditDayText(row.at))}${
+          row.payments ? ` · ${row.payments} payment(s)` : ''
+        }</td>
+        <td></td>
+        <td class="num">${peso(row.amount)}</td>
+        <td class="num">${row.paid > 0 ? peso(row.paid) : '—'}</td>
+        <td class="num">${peso(row.balance)}</td>
+      </tr>`
+        )
+        .join('')}
+    </tbody>`
+        )
+        .join('')
+    : '<tbody><tr><td colspan="5" class="none">Nobody owes anything.</td></tr></tbody>';
+
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>${esc(storeName)} utang</title>
+<style>
+  @page { size: A4; margin: 10mm; }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 20px 22px; font-family: "Segoe UI", system-ui, Arial, sans-serif; font-size: 10pt; line-height: 1.45; color: #14211f; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  h1 { margin: 0; font-family: Georgia, "Times New Roman", serif; font-weight: 400; font-size: 22pt; line-height: 1.05; letter-spacing: -0.015em; }
+  .masthead { display: flex; align-items: flex-end; justify-content: space-between; gap: 20px; }
+  .shop-line { margin: 4px 0 0; font-size: 10.5pt; color: #4a5c58; }
+  .made { margin: 0; font-size: 8.5pt; line-height: 1.5; color: #6b7b78; text-align: right; white-space: nowrap; }
+  .strip { display: flex; align-items: center; justify-content: space-between; gap: 20px; margin-top: 14px; padding: 10px 16px; background: #ffc24b; border-radius: 3px; }
+  .strip-label { font-size: 8.5pt; color: #6b4a00; }
+  .strip-money { font-size: 20pt; font-weight: 700; line-height: 1.05; color: #241a00; font-variant-numeric: tabular-nums; }
+  table { width: 100%; border-collapse: collapse; margin-top: 18px; }
+  thead th { padding: 4px 6px; font-size: 8.5pt; font-weight: 600; color: #4a5c58; text-align: left; border-bottom: 1.2px solid #0c2b29; }
+  tbody td { padding: 5px 6px; border-bottom: 1px solid #e6eceb; }
+  tbody tr:last-child td { border-bottom: 0; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  .when { color: #4a5c58; font-variant-numeric: tabular-nums; }
+  tr.person td { padding-top: 14px; border-bottom: 1.2px solid #0c2b29; font-family: Georgia, "Times New Roman", serif; font-size: 11.5pt; }
+  tr { break-inside: avoid; }
+  .none { padding: 8px 6px; color: #6b7b78; }
+  .total { display: flex; justify-content: space-between; gap: 20px; margin-top: 18px; padding-top: 10px; border-top: 2px solid #0c2b29; font-family: Georgia, "Times New Roman", serif; font-size: 13pt; }
+  .foot { margin: 18px 0 0; padding-top: 8px; border-top: 1px solid #c3d1ce; font-size: 8pt; color: #6b7b78; }
+</style>
+</head>
+<body>
+  <header class="masthead">
+    <div>
+      <h1>${esc(storeName)}</h1>
+      <p class="shop-line">Utang — who still owes what, oldest first${
+        note ? ' — ' + esc(note) : ''
+      }</p>
+    </div>
+    <p class="made">Made ${esc(generated)}<br />${people.length} ${
+      people.length === 1 ? 'name' : 'names'
+    }</p>
+  </header>
+
+  <div class="strip">
+    <span class="strip-label">Still to collect</span>
+    <span class="strip-money">${peso(owed)}</span>
+  </div>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Customer</th>
+        <th></th>
+        <th class="num">Charged</th>
+        <th class="num">Paid</th>
+        <th class="num">Still owed</th>
+      </tr>
+    </thead>
+    ${groups}
+  </table>
+
+  <div class="total"><span>Total to collect</span><span>${peso(owed)}</span></div>
+
+  <p class="foot">All amounts in Philippine pesos. A name leaves this list once the utang is fully paid, and every part payment is listed against the utang it was made on.</p>
+</body>
+</html>`;
+}
+
+$('#creditPdfBtn').addEventListener('click', async () => {
+  const rows = creditShown();
+  if (!rows.length) {
+    toast('There is no utang to put in the list.');
+    return;
+  }
+  const note = creditFilter.text ? `matching “${creditFilter.text}”` : '';
+  const button = $('#creditPdfBtn');
+  button.disabled = true;
+  try {
+    const html = creditPdfHtml(rows, state.settings.storeName, note);
+    const result = await window.api.saveReportPdf(
+      html,
+      `${state.settings.storeName} utang ${localIsoDate(new Date())}`
+    );
+    if (result && result.canceled) return;
+    beep('done');
+    toast(`PDF saved: ${result.file}`, { duration: 10000 });
+  } catch (err) {
+    beep('bad');
+    toast(errText(err), { error: true, duration: 7000 });
+  } finally {
+    button.disabled = false;
+  }
+});
 
 /* ------------------------------------------------------- reports screen */
 /* ------------------------------------------------------- money for change */
@@ -3717,8 +4334,26 @@ async function renderReports() {
     const funds =
       (await window.api.changeFundBetween(localIsoDate(range.from), localIsoDate(range.to))) || [];
     if (mine !== reportToken) return;
+    // Money collected on utang belongs to the day it was handed over, so it is
+    // added to the range's takings and to the day it was paid on.
+    const payments = (await window.api.creditPayments(5000)) || [];
+    if (mine !== reportToken) return;
+    const inRange = payments.filter(
+      (row) => row.at >= range.from.toISOString() && row.at <= range.to.toISOString()
+    );
+    const payByDay = new Map();
+    for (const row of inRange) {
+      const key = dayKey(row.at);
+      payByDay.set(key, (payByDay.get(key) || 0) + (Number(row.amount) || 0));
+    }
     const data = aggregateReport(sales, state.products, range.from, range.to);
     data.moneyForChange = funds.reduce((sum, row) => sum + (Number(row.amount) || 0), 0);
+    data.creditPaid =
+      Math.round(inRange.reduce((sum, row) => sum + (Number(row.amount) || 0), 0) * 100) / 100;
+    data.days.forEach((day) => {
+      const extra = payByDay.get(day.key) || 0;
+      if (extra) day.revenue = Math.round((day.revenue + extra) * 100) / 100;
+    });
     state.reportHtml = reportHtml({
       from: range.from,
       to: range.to,
@@ -3845,7 +4480,9 @@ async function init() {
   state.gcash = (await window.api.listGcash(500)) || [];
   await loadChangeFund();
   await refreshGcash();
+  await loadMoney();
   await refreshHolds();
+  await loadCredit();
   renderCart();
   updateToday();
   focusScanner();

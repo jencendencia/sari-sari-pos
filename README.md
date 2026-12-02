@@ -35,6 +35,14 @@ the stock list honest without typing much.
   name**, so the pairing can be looked up without remembering it. One key
   belongs to one item: choosing a key an item already has takes it off that
   item. A key nothing is set to does nothing at all.
+- **Utang (credit).** In the pay screen, **📒 Utang — charge to a customer**
+  puts the sale under a name: the items come off the shelf, whatever the
+  customer hands over today is money taken, and the rest waits on the **📒
+  Utang** tab. There, each name shows what it still owes with every charge
+  dated, **💵 Pay** records a part payment or a full one, and **📄 Save the list
+  as PDF** prints who still owes what, oldest first. Unpaid utang is never
+  counted in the day's takings; it is added on the day it is paid, and voiding
+  the sale takes its utang off the list too.
 - **⭐ Show favourite items** (or **F11**), under **Cancel this sale**, opens
   every favourite in one dialog in key order, with its picture, price and how
   many are already in the cart. Pressing a row adds one to the sale and keeps
@@ -169,6 +177,23 @@ the stock list honest without typing much.
   then describe that day too, so an old day can be read and checked in full.
 - The amount and the reference number are both required, and are checked in the
   main process before anything is written.
+
+**Money** (💰 in the tab bar)
+- What the store is holding, kept by where it came from: the shop's counter,
+  **GCash**, the **food business** (rice bowls), or anything else typed in the
+  **Source** box. Sources already used are offered in that box, so the same name
+  keeps its money on one line.
+- Pick **Money in** or **Money out**, type the source, the amount and an
+  optional note, then press **Save money**. Each source's balance is everything
+  put in for it less everything taken out, and **Money on hand** adds all the
+  sources together.
+- The cards above the list show one card per source with its balance; press one
+  to fill the form with that source. **Money in today** and **Money out today**
+  count only what was entered today.
+- Every entry is listed with its time, source, note and a signed amount — **+**
+  for money in, **−** for money out — and **✕ Delete** asks first, then removes
+  it and changes that source's balance. The balances are added up by the
+  database over every entry, not just the newest ones on screen.
 
 **Store settings** (⚙️ in the top bar) sets the store name printed on receipts
 and the low-stock warning level.

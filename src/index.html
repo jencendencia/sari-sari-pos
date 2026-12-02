@@ -169,6 +169,37 @@
         </div>
       </section>
 
+      <!-- ============================================================ UTANG -->
+      <section class="screen" id="screen-credit">
+        <div class="hist-summary">
+          <div class="stat">
+            <div class="stat-label">Still to collect</div>
+            <div class="stat-value" id="creditOwed">₱0.00</div>
+          </div>
+          <div class="stat">
+            <div class="stat-label">People who owe</div>
+            <div class="stat-value" id="creditPeople">0</div>
+          </div>
+          <div class="stat">
+            <div class="stat-label">Collected today</div>
+            <div class="stat-value" id="creditToday">₱0.00</div>
+          </div>
+          <div class="stat">
+            <div class="stat-label">Oldest utang</div>
+            <div class="stat-value" id="creditOldest">—</div>
+          </div>
+        </div>
+        <div class="hist-bar">
+          <label class="hist-find">
+            <span>Name</span>
+            <input id="creditSearch" placeholder="Example: Aling Nena" autocomplete="off" />
+          </label>
+          <span class="rep-note" id="creditNote"></span>
+          <button type="button" class="btn btn-blue btn-sm" id="creditPdfBtn">📄 Save the list as PDF</button>
+        </div>
+        <div class="credit-list" id="creditList"></div>
+      </section>
+
       <!-- ============================================================ GCASH -->
       <section class="screen" id="screen-gcash">
         <div class="hist-summary">
@@ -241,6 +272,62 @@
         </form>
         <div class="gcash-list" id="gcashList"></div>
       </section>
+
+      <!-- ============================================================ MONEY -->
+      <section class="screen" id="screen-money">
+        <div class="hist-summary">
+          <div class="stat">
+            <div class="stat-label">Money on hand</div>
+            <div class="stat-value" id="moneyTotal">₱0.00</div>
+          </div>
+          <div class="stat">
+            <div class="stat-label">Sources</div>
+            <div class="stat-value" id="moneySources">0</div>
+          </div>
+          <div class="stat">
+            <div class="stat-label">Money in today</div>
+            <div class="stat-value" id="moneyIn">₱0.00</div>
+          </div>
+          <div class="stat">
+            <div class="stat-label">Money out today</div>
+            <div class="stat-value" id="moneyOut">₱0.00</div>
+          </div>
+        </div>
+        <form class="money-form" id="moneyForm">
+          <div class="gcash-types" id="moneyTypes" role="group" aria-label="Type">
+            <button type="button" class="gcash-chip active" data-type="in">Money in</button>
+            <button type="button" class="gcash-chip" data-type="out">Money out</button>
+          </div>
+          <label class="gcash-field">
+            <span>Source</span>
+            <input
+              id="moneySource"
+              list="moneySourceList"
+              placeholder="Example: Store, GCash, Rice bowls"
+              autocomplete="off"
+            />
+            <datalist id="moneySourceList"></datalist>
+          </label>
+          <label class="gcash-field">
+            <span>Amount (₱)</span>
+            <input
+              id="moneyAmount"
+              type="number"
+              min="0"
+              step="0.01"
+              inputmode="decimal"
+              placeholder="0.00"
+            />
+          </label>
+          <label class="gcash-field">
+            <span>Note (optional)</span>
+            <input id="moneyNote" placeholder="Example: morning sales" autocomplete="off" />
+          </label>
+          <button type="submit" class="btn btn-green">💰 Save money</button>
+        </form>
+        <div class="money-sources" id="moneySourceCards"></div>
+        <div class="money-list" id="moneyList"></div>
+      </section>
     </main>
 
     <nav class="tabbar">
@@ -248,7 +335,9 @@
       <button class="tab" data-screen="inventory"><span class="tab-icon">📦</span> Inventory</button>
       <button class="tab" data-screen="history"><span class="tab-icon">🧾</span> Sales</button>
       <button class="tab" data-screen="reports"><span class="tab-icon">📊</span> Reports</button>
+      <button class="tab" data-screen="credit"><span class="tab-icon">📒</span> Utang</button>
       <button class="tab" data-screen="gcash"><span class="tab-icon">💸</span> GCash</button>
+      <button class="tab" data-screen="money"><span class="tab-icon">💰</span> Money</button>
     </nav>
 
     <div class="toast" id="toast" hidden><span id="toastText"></span></div>
@@ -465,8 +554,88 @@
             </div>
             <button class="btn btn-pay" id="finishBtn" title="F1 — take the money and complete the sale" disabled>✔ Complete sale<kbd class="key">F1</kbd></button>
             <button class="btn btn-ghost" data-close>← Back to the cart</button>
+            <button class="btn btn-ghost" id="utangOpenBtn" title="Charge this sale to a customer who will pay later">📒 Utang — charge to a customer</button>
           </div>
         </div>
+      </div>
+    </div>
+
+    <!-- =========================================================== utang -->
+    <div class="modal-backdrop" id="modal-utang" hidden>
+      <div class="modal">
+        <h2>Charge this sale as utang</h2>
+        <p class="modal-note">
+          The items come off the shelf now. Whatever the customer does not pay today waits on the
+          Utang screen, and only what is paid counts as money taken.
+        </p>
+        <form id="utangForm">
+          <label class="field">
+            <span>Customer's name</span>
+            <input
+              id="utangName"
+              autocomplete="off"
+              list="utangNames"
+              placeholder="Example: Aling Nena"
+              required
+            />
+            <datalist id="utangNames"></datalist>
+            <small>Pick a name from the list to add to an utang they already have.</small>
+          </label>
+          <div class="utang-total">
+            <span>This sale</span>
+            <b id="utangTotal">₱0.00</b>
+          </div>
+          <label class="field">
+            <span>Paid today (₱)</span>
+            <input
+              id="utangPaidNow"
+              type="number"
+              min="0"
+              step="0.01"
+              inputmode="decimal"
+              placeholder="0.00"
+            />
+            <small>Leave it empty when nothing is paid today.</small>
+          </label>
+          <div class="utang-balance" id="utangBalance">₱0.00</div>
+          <p class="modal-note" id="utangHint"></p>
+          <div class="modal-actions">
+            <span class="spacer"></span>
+            <button type="button" class="btn btn-ghost" data-close>Cancel</button>
+            <button type="submit" class="btn btn-green" id="utangSubmitBtn">Charge it</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- ==================================================== utang payment -->
+    <div class="modal-backdrop" id="modal-credit-pay" hidden>
+      <div class="modal">
+        <h2>Record a payment</h2>
+        <p class="modal-note" id="creditPayWho"></p>
+        <form id="creditPayForm">
+          <div class="utang-total">
+            <span>Still owed</span>
+            <b id="creditPayOwed">₱0.00</b>
+          </div>
+          <label class="field">
+            <span>Paid now (₱)</span>
+            <input
+              id="creditPayAmount"
+              type="number"
+              min="0"
+              step="0.01"
+              inputmode="decimal"
+              placeholder="0.00"
+            />
+            <small id="creditPayLeft"></small>
+          </label>
+          <div class="modal-actions">
+            <span class="spacer"></span>
+            <button type="button" class="btn btn-ghost" data-close>Cancel</button>
+            <button type="submit" class="btn btn-green">Save payment</button>
+          </div>
+        </form>
       </div>
     </div>
 

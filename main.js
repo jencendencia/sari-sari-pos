@@ -119,6 +119,18 @@ function openDb() {
       amount REAL NOT NULL DEFAULT 0,
       updated_at TEXT NOT NULL DEFAULT ''
     );
+    -- Money the store holds, listed by where it came from: the shop's own
+    -- counter, GCash, the food business. A row is money put in or taken out,
+    -- and a source is worth everything put in for it less everything taken out.
+    CREATE TABLE IF NOT EXISTS money (
+      id TEXT PRIMARY KEY,
+      at TEXT NOT NULL,
+      source TEXT NOT NULL DEFAULT '',
+      type TEXT NOT NULL DEFAULT 'in',
+      amount REAL NOT NULL DEFAULT 0,
+      note TEXT NOT NULL DEFAULT ''
+    );
+    CREATE INDEX IF NOT EXISTS idx_money_source ON money(source);
     -- Stock added back by hand (a delivery, a trip to the wholesaler) is kept
     -- with its moment, so a product can be asked when it was restocked and by
     -- how much. A sale only takes stock away and never writes here.
@@ -129,6 +141,25 @@ function openDb() {
       at TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_restocks_product ON restocks(product_id);
+    -- Utang: a sale charged to a customer's name. The sale itself stays in the
+    -- sales table (its items are sold and its stock moves as usual); this row
+    -- says who owes the rest, and credit_payments records every part payment as
+    -- it is handed over. Money only enters the day's takings when it is paid.
+    CREATE TABLE IF NOT EXISTS credit (
+      id TEXT PRIMARY KEY,
+      at TEXT NOT NULL,
+      customer TEXT NOT NULL DEFAULT '',
+      sale_id TEXT NOT NULL DEFAULT '',
+      amount REAL NOT NULL DEFAULT 0
+    );
+    CREATE INDEX IF NOT EXISTS idx_credit_customer ON credit(customer);
+    CREATE TABLE IF NOT EXISTS credit_payments (
+      id TEXT PRIMARY KEY,
+      credit_id TEXT NOT NULL,
+      at TEXT NOT NULL,
+      amount REAL NOT NULL DEFAULT 0
+    );
+    CREATE INDEX IF NOT EXISTS idx_credit_payments_credit ON credit_payments(credit_id);
   `);
   // A GCash record now carries the fee charged for it, so databases made before
   // the fee existed need the column added.
@@ -171,6 +202,14 @@ function openDb() {
   const saleColumns = db.all('PRAGMA table_info(sales)');
   if (saleColumns && !saleColumns.some((c) => c.name === 'voided')) {
     db.exec('ALTER TABLE sales ADD COLUMN voided INTEGER NOT NULL DEFAULT 0');
+  }
+  // Databases created before utang existed need to know which sales were
+  // charged to a name, and which name that was.
+  if (saleColumns && !saleColumns.some((c) => c.name === 'credit')) {
+    db.exec('ALTER TABLE sales ADD COLUMN credit INTEGER NOT NULL DEFAULT 0');
+  }
+  if (saleColumns && !saleColumns.some((c) => c.name === 'customer')) {
+    db.exec("ALTER TABLE sales ADD COLUMN customer TEXT NOT NULL DEFAULT ''");
   }
   migrateLegacyJson();
   return db;
@@ -320,6 +359,10 @@ function rowToSale(row) {
     change: row.change_due,
     count: row.count,
     voided: !!row.voided,
+    // A sale charged to a name: what was paid at the counter is the only money
+    // the till took; the rest waits on the Utang screen.
+    credit: !!row.credit,
+    customer: row.customer || '',
   };
 }
 
@@ -1078,6 +1121,15 @@ ipcMain.handle('sales:create', (_event, payload) => {
   const list = Array.isArray(payload && payload.items) ? payload.items : [];
   if (!list.length) throw new Error('There are no items in this sale.');
 
+  // A sale can be charged to a name. The customer hands over what they can and
+  // the rest of the amount waits on the ledger, so it is never counted as money
+  // taken until it is paid.
+  const onCredit = !!(payload && payload.credit);
+  const customer = onCredit ? String(payload.customer || '').trim() : '';
+  if (onCredit && customer.length < 2) {
+    throw new Error('Type the name of the customer who is taking this on utang.');
+  }
+
   const lines = [];
   for (const item of list) {
     const product = rowToProduct(conn.get('SELECT * FROM products WHERE id = ?', [String(item.id || '')]));
@@ -1101,20 +1153,53 @@ ipcMain.handle('sales:create', (_event, payload) => {
   }
 
   const total = Math.round(lines.reduce((sum, line) => sum + lineTotal(line), 0) * 100) / 100;
-  const paid = Math.max(0, Math.round(asNumber(payload && payload.paid, total) * 100) / 100);
+  const offered = Math.max(0, Math.round(asNumber(payload && payload.paid, total) * 100) / 100);
+  // A charged sale takes no more than the bill, and gives no change back: what
+  // was handed over is a part payment against it.
+  const paid = onCredit ? Math.min(offered, total) : offered;
   const sale = {
     id: uid(),
     at: new Date().toISOString(),
     items: lines,
     total,
     paid,
-    change: Math.round((paid - total) * 100) / 100,
+    change: onCredit ? 0 : Math.round((paid - total) * 100) / 100,
     count: lines.reduce((sum, line) => sum + line.qty, 0),
+    credit: onCredit,
+    customer,
+    owed: 0,
   };
   conn.run(
-    'INSERT INTO sales (id, at, items, total, paid, change_due, count) VALUES (?,?,?,?,?,?,?)',
-    [sale.id, sale.at, JSON.stringify(sale.items), sale.total, sale.paid, sale.change, sale.count]
+    'INSERT INTO sales (id, at, items, total, paid, change_due, count, credit, customer) VALUES (?,?,?,?,?,?,?,?,?)',
+    [
+      sale.id,
+      sale.at,
+      JSON.stringify(sale.items),
+      sale.total,
+      sale.paid,
+      sale.change,
+      sale.count,
+      onCredit ? 1 : 0,
+      customer,
+    ]
   );
+
+  // Whatever is still unpaid becomes one debt in the customer's name. It is
+  // written with the sale so the two can never disagree.
+  if (onCredit) {
+    const owed = Math.round((total - paid) * 100) / 100;
+    if (owed > 0) {
+      sale.creditId = uid();
+      sale.owed = owed;
+      conn.run('INSERT INTO credit (id, at, customer, sale_id, amount) VALUES (?,?,?,?,?)', [
+        sale.creditId,
+        sale.at,
+        customer,
+        sale.id,
+        owed,
+      ]);
+    }
+  }
   return sale;
 });
 
@@ -1198,8 +1283,90 @@ ipcMain.handle('sales:void', (_event, id) => {
     returned += qty;
   }
 
+  // A charged sale carries a debt with it, so voiding it takes the utang off
+  // the ledger too, along with every part payment made against it. The money
+  // those payments added to a day's takings goes with them: it was refunded.
+  const debts = conn.all('SELECT id FROM credit WHERE sale_id = ?', [key]);
+  let cancelled = 0;
+  for (const debt of debts) {
+    cancelled += 1;
+    conn.run('DELETE FROM credit_payments WHERE credit_id = ?', [debt.id]);
+    conn.run('DELETE FROM credit WHERE id = ?', [debt.id]);
+  }
+
   conn.run('UPDATE sales SET voided = 1 WHERE id = ?', [key]);
-  return { id: key, returned, missing };
+  return { id: key, returned, missing, cancelled };
+});
+
+// ---------------------------------------------------------------------------
+// Utang: who owes what
+// ---------------------------------------------------------------------------
+// One row per charged sale with its part payments added up beside it, oldest
+// first — the order the shop collects in.
+ipcMain.handle('credit:list', () => {
+  const rows = openDb().all(
+    `SELECT c.id, c.at, c.customer, c.sale_id, c.amount,
+            COALESCE((SELECT SUM(p.amount) FROM credit_payments p WHERE p.credit_id = c.id), 0) AS paid,
+            (SELECT COUNT(*) FROM credit_payments p WHERE p.credit_id = c.id) AS payments
+     FROM credit c ORDER BY c.at ASC, c.rowid ASC`
+  );
+  return rows.map((row) => {
+    const amount = Math.round((Number(row.amount) || 0) * 100) / 100;
+    const paid = Math.round((Number(row.paid) || 0) * 100) / 100;
+    return {
+      id: row.id,
+      at: row.at,
+      customer: row.customer,
+      saleId: row.sale_id,
+      amount,
+      paid,
+      balance: Math.round((amount - paid) * 100) / 100,
+      payments: Number(row.payments) || 0,
+    };
+  });
+});
+
+// Every part payment, newest first. The screens add them up by day, so money
+// collected today shows in today's takings.
+ipcMain.handle('credit:payments', (_event, limit) => {
+  const max = Math.max(1, Math.min(5000, asNumber(limit, 1000)));
+  return openDb().all(
+    'SELECT id, credit_id AS creditId, at, amount FROM credit_payments ORDER BY at DESC LIMIT ?',
+    [max]
+  );
+});
+
+// A part payment against one debt. It cannot be more than what is still owed,
+// so a debt can never be driven into credit by a mistyped figure.
+ipcMain.handle('credit:pay', (_event, payload) => {
+  const conn = openDb();
+  const id = String((payload && payload.id) || '');
+  const row = conn.get('SELECT * FROM credit WHERE id = ?', [id]);
+  if (!row) throw new Error('That utang is no longer in the ledger.');
+  const paidRow = conn.get('SELECT COALESCE(SUM(amount), 0) AS paid FROM credit_payments WHERE credit_id = ?', [id]);
+  const paid = Math.round((Number(paidRow && paidRow.paid) || 0) * 100) / 100;
+  const amount = Math.round((Number(row.amount) || 0) * 100) / 100;
+  const balance = Math.round((amount - paid) * 100) / 100;
+  if (!(balance > 0)) throw new Error('That utang is already fully paid.');
+  const giving = Math.round(Math.max(0, asNumber(payload && payload.amount)) * 100) / 100;
+  if (!(giving > 0)) throw new Error('Type how much was paid.');
+  if (giving > balance + 0.001) throw new Error('That is more than what is still owed.');
+
+  const payment = { id: uid(), at: new Date().toISOString(), amount: giving };
+  conn.run('INSERT INTO credit_payments (id, credit_id, at, amount) VALUES (?,?,?,?)', [
+    payment.id,
+    id,
+    payment.at,
+    payment.amount,
+  ]);
+  return {
+    id,
+    customer: row.customer,
+    at: payment.at,
+    amount: payment.amount,
+    paid: Math.round((paid + giving) * 100) / 100,
+    balance: Math.round((balance - giving) * 100) / 100,
+  };
 });
 
 // ---------------------------------------------------------------------------
@@ -1315,6 +1482,74 @@ ipcMain.handle('gcash:fund-set', (_event, payload) => {
     conn.run('INSERT INTO gcash_fund (day, amount, updated_at) VALUES (?,?,?)', [day, amount, stamp]);
   }
   return { day, amount };
+});
+
+// ---------------------------------------------------------------------------
+// Money by source
+// ---------------------------------------------------------------------------
+// What the store is holding, kept by where it came from. A row is money put in
+// or taken out; a source's balance is all of it added up by the database over
+// the whole history, not worked out from the newest page of rows on screen.
+ipcMain.handle('money:overview', (_event, payload) => {
+  const from = String((payload && payload.from) || '');
+  const to = String((payload && payload.to) || '');
+  const conn = openDb();
+  const rows = conn.all('SELECT * FROM money ORDER BY at DESC LIMIT 500');
+  const sources = conn
+    .all(
+      "SELECT source, SUM(CASE WHEN type = 'out' THEN -amount ELSE amount END) AS balance, COUNT(*) AS entries FROM money GROUP BY source ORDER BY source COLLATE NOCASE"
+    )
+    .map((row) => ({
+      source: row.source,
+      balance: Math.round((Number(row.balance) || 0) * 100) / 100,
+      entries: Number(row.entries) || 0,
+    }));
+  // Today's money in and out, added up by the database like the GCash cards.
+  const totals = { in: 0, out: 0 };
+  if (from && to) {
+    conn
+      .all('SELECT type, SUM(amount) AS total FROM money WHERE at >= ? AND at <= ? GROUP BY type', [
+        from,
+        to,
+      ])
+      .forEach((row) => {
+        const sum = Math.round((Number(row.total) || 0) * 100) / 100;
+        if (row.type === 'out') totals.out = sum;
+        else totals.in = sum;
+      });
+  }
+  return { rows, sources, todayIn: totals.in, todayOut: totals.out };
+});
+
+ipcMain.handle('money:create', (_event, payload) => {
+  const source = String((payload && payload.source) || '')
+    .trim()
+    .slice(0, 40);
+  if (!source) throw new Error('Type where the money came from, like Store, GCash or Rice bowls.');
+  const type = payload && payload.type === 'out' ? 'out' : 'in';
+  const amount = Math.round(Math.max(0, asNumber(payload && payload.amount)) * 100) / 100;
+  if (!(amount > 0)) throw new Error('Type the amount of money.');
+  const note = String((payload && payload.note) || '')
+    .trim()
+    .slice(0, 120);
+  const record = { id: uid(), at: new Date().toISOString(), source, type, amount, note };
+  openDb().run('INSERT INTO money (id, at, source, type, amount, note) VALUES (?,?,?,?,?,?)', [
+    record.id,
+    record.at,
+    record.source,
+    record.type,
+    record.amount,
+    record.note,
+  ]);
+  return record;
+});
+
+ipcMain.handle('money:delete', (_event, id) => {
+  const key = String(id || '').trim();
+  if (!key) throw new Error('That money entry is not on screen any more.');
+  const removed = openDb().run('DELETE FROM money WHERE id = ?', [key]);
+  if (!removed.changes) throw new Error('That money entry is not there any more.');
+  return { id: key };
 });
 
 // ---------------------------------------------------------------------------

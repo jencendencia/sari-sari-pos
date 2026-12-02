@@ -14,11 +14,16 @@ contextBridge.exposeInMainWorld('api', {
   lookupBarcode: (code) => ipcRenderer.invoke('products:lookupBarcode', code),
 
   // Sales
-  createSale: (items) => ipcRenderer.invoke('sales:create', items),
+  createSale: (sale) => ipcRenderer.invoke('sales:create', sale),
   listSales: (limit) => ipcRenderer.invoke('sales:list', limit),
   voidSale: (id) => ipcRenderer.invoke('sales:void', id),
   salesBetween: (from, to) => ipcRenderer.invoke('sales:between', from, to),
   searchSales: (query) => ipcRenderer.invoke('sales:search', query),
+
+  // Utang: sales charged to a name, and the part payments made against them
+  listCredit: () => ipcRenderer.invoke('credit:list'),
+  creditPayments: (limit) => ipcRenderer.invoke('credit:payments', limit),
+  payCredit: (id, amount) => ipcRenderer.invoke('credit:pay', { id, amount }),
 
   // GCash cash in / cash out, kept apart from the sales
   listGcash: (limit) => ipcRenderer.invoke('gcash:list', limit),
@@ -31,6 +36,11 @@ contextBridge.exposeInMainWorld('api', {
   // The GCash float left for cash-outs (one figure per day)
   getGcashFund: (day) => ipcRenderer.invoke('gcash:fund-get', day),
   setGcashFund: (day, amount) => ipcRenderer.invoke('gcash:fund-set', { day, amount }),
+
+  // Money the store holds, listed by where it came from
+  moneyOverview: (from, to) => ipcRenderer.invoke('money:overview', { from, to }),
+  createMoney: (entry) => ipcRenderer.invoke('money:create', entry),
+  deleteMoney: (id) => ipcRenderer.invoke('money:delete', id),
 
   // Frozen sales (hold and recall)
   listHolds: () => ipcRenderer.invoke('holds:list'),
