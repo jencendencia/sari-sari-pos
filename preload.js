@@ -37,10 +37,20 @@ contextBridge.exposeInMainWorld('api', {
   getGcashFund: (day) => ipcRenderer.invoke('gcash:fund-get', day),
   setGcashFund: (day, amount) => ipcRenderer.invoke('gcash:fund-set', { day, amount }),
 
+  // Load bought on Shopee and sold to a client, with the profit between them
+  listLoads: (limit) => ipcRenderer.invoke('loads:list', limit),
+  loadTotals: (from, to) => ipcRenderer.invoke('loads:totals', { from, to }),
+  createLoad: (entry) => ipcRenderer.invoke('loads:create', entry),
+  deleteLoad: (id) => ipcRenderer.invoke('loads:delete', id),
+
   // Money the store holds, listed by where it came from
   moneyOverview: (from, to) => ipcRenderer.invoke('money:overview', { from, to }),
   createMoney: (entry) => ipcRenderer.invoke('money:create', entry),
   deleteMoney: (id) => ipcRenderer.invoke('money:delete', id),
+
+  // The day's close: the figures End today counted, kept for that day
+  closeDay: (payload) => ipcRenderer.invoke('money:close-day', payload),
+  getDayClose: (day) => ipcRenderer.invoke('money:close-get', day),
 
   // Frozen sales (hold and recall)
   listHolds: () => ipcRenderer.invoke('holds:list'),

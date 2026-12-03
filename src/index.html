@@ -228,6 +228,15 @@
             <div class="stat-label" id="gcashLeftLabel">Left in GCash</div>
             <div class="stat-value" id="gcashLeft">₱0.00</div>
           </div>
+          <button
+            type="button"
+            class="stat stat-btn"
+            id="gcashLoadChip"
+            title="Load profit for the day — press to open the Load tab"
+          >
+            <span class="stat-label" id="gcashLoadLabel">Load profit today</span>
+            <span class="stat-value" id="gcashLoadProfit">₱0.00</span>
+          </button>
         </div>
         <div class="hist-bar">
           <label class="rep-date">Day <input id="gcashDate" type="date" /></label>
@@ -273,6 +282,59 @@
         <div class="gcash-list" id="gcashList"></div>
       </section>
 
+      <!-- ============================================================= LOAD -->
+      <section class="screen" id="screen-load">
+        <div class="hist-summary">
+          <div class="stat">
+            <div class="stat-label">Profit today</div>
+            <div class="stat-value" id="loadProfitToday">₱0.00</div>
+          </div>
+          <div class="stat">
+            <div class="stat-label">Loads today</div>
+            <div class="stat-value" id="loadCountToday">0</div>
+          </div>
+          <div class="stat">
+            <div class="stat-label">Paid in Shopee today</div>
+            <div class="stat-value" id="loadCostToday">₱0.00</div>
+          </div>
+          <div class="stat">
+            <div class="stat-label">Paid by clients today</div>
+            <div class="stat-value" id="loadSalesToday">₱0.00</div>
+          </div>
+        </div>
+        <form class="gcash-form" id="loadForm">
+          <label class="gcash-field">
+            <span>Paid in Shopee (₱)</span>
+            <input
+              id="loadShopee"
+              type="number"
+              min="0"
+              step="0.01"
+              inputmode="decimal"
+              placeholder="0.00"
+            />
+          </label>
+          <label class="gcash-field">
+            <span>Paid by client (₱)</span>
+            <input
+              id="loadClient"
+              type="number"
+              min="0"
+              step="0.01"
+              inputmode="decimal"
+              placeholder="0.00"
+            />
+          </label>
+          <label class="gcash-field">
+            <span>Note (optional)</span>
+            <input id="loadNote" placeholder="Example: Globe 50 load" autocomplete="off" />
+          </label>
+          <button type="submit" class="btn btn-green">📲 Save load</button>
+        </form>
+        <div class="load-profit" id="loadPreview">Profit: ₱0.00</div>
+        <div class="gcash-list" id="loadList"></div>
+      </section>
+
       <!-- ============================================================ MONEY -->
       <section class="screen" id="screen-money">
         <div class="hist-summary">
@@ -293,6 +355,13 @@
             <div class="stat-value" id="moneyOut">₱0.00</div>
           </div>
         </div>
+        <div class="money-toolbar">
+          <button type="button" class="btn btn-blue" id="moneyEndBtn">🧾 End today</button>
+          <span class="money-toolbar-note">
+            Counts today's profit, utang and GCash, and keeps the close here.
+          </span>
+        </div>
+        <div class="money-close" id="moneyClose" hidden></div>
         <form class="money-form" id="moneyForm">
           <div class="gcash-types" id="moneyTypes" role="group" aria-label="Type">
             <button type="button" class="gcash-chip active" data-type="in">Money in</button>
@@ -303,7 +372,7 @@
             <input
               id="moneySource"
               list="moneySourceList"
-              placeholder="Example: Store, GCash, Rice bowls"
+              placeholder="Example: Rice bowls, Capital"
               autocomplete="off"
             />
             <datalist id="moneySourceList"></datalist>
@@ -337,6 +406,7 @@
       <button class="tab" data-screen="reports"><span class="tab-icon">📊</span> Reports</button>
       <button class="tab" data-screen="credit"><span class="tab-icon">📒</span> Utang</button>
       <button class="tab" data-screen="gcash"><span class="tab-icon">💸</span> GCash</button>
+      <button class="tab" data-screen="load"><span class="tab-icon">📲</span> Load</button>
       <button class="tab" data-screen="money"><span class="tab-icon">💰</span> Money</button>
     </nav>
 

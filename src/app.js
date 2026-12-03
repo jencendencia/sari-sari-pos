@@ -38,8 +38,15 @@ const state = {
   gcashIn: 0,
   gcashOut: 0,
   gcashFee: 0,
+  // Load bought on Shopee and sold to a client: the records, the day's figures,
+  // and the profit of the day whose GCash cards are on screen.
+  loads: [],
+  loadTotals: null,
+  loadProfitDay: 0,
   money: [],
   moneySources: [],
+  moneyCounter: null,
+  moneyClose: null,
   moneyIn: 0,
   moneyOut: 0,
   credit: [],
@@ -1032,7 +1039,11 @@ function showScreen(name) {
   if (name === 'inventory') renderInventory();
   if (name === 'history') refreshHistory();
   if (name === 'gcash') refreshGcash();
-  if (name === 'money') renderMoney();
+  // The counter is counted from the sales, utang and GCash, so the screen asks
+  // the database again each time it is opened: a sale rung up a minute ago is
+  // in the drawer already.
+  if (name === 'load') loadLoads();
+  if (name === 'money') loadMoney();
   if (name === 'credit') renderCredit();
   if (name === 'reports') {
     if (!$('#repFrom').value || !$('#repTo').value) setReportPreset('month');
@@ -2819,6 +2830,7 @@ function renderGcash() {
   $('#gcashOutLabel').textContent = `Cash out${day}`;
   $('#gcashFeeLabel').textContent = `Service fee${day}`;
   $('#gcashLeftLabel').textContent = `Left in GCash${day}`;
+  $('#gcashLoadLabel').textContent = `Load profit${day}`;
   $('#gcashFundChip').title = state.gcashFund
     ? `GCash change${day}: ${peso(state.gcashFund)} — click to change it`
     : `No GCash change${day} — click to set it`;
@@ -2827,6 +2839,10 @@ function renderGcash() {
   $('#gcashOutTotal').textContent = peso(cashOut);
   $('#gcashFeeTotal').textContent = peso(fee);
   $('#gcashLeft').textContent = peso(left);
+  // Load profit sits beside the GCash cards because the load is paid and paid
+  // back through the wallet; it is never folded into "Left in GCash", which
+  // stays the change plus what came in less what went out.
+  $('#gcashLoadProfit').textContent = peso(state.loadProfitDay);
   const filtered = !!gcashFilter.date;
   const shown = gcashShownRows();
   $('#gcashClearBtn').hidden = !filtered;
@@ -3019,7 +3035,7 @@ async function refreshGcash() {
   const seq = gcashFilter.seq;
 
   let listError = null;
-  const [totals, fund, found] = await Promise.all([
+  const [totals, fund, found, loadDay] = await Promise.all([
     window.api.gcashTotals(bounds.from, bounds.to).catch(() => null),
     window.api.getGcashFund(day).catch(() => null),
     date
@@ -3028,6 +3044,7 @@ async function refreshGcash() {
           return null;
         })
       : Promise.resolve(null),
+    window.api.loadTotals(bounds.from, bounds.to).catch(() => null),
   ]);
   if (seq !== gcashFilter.seq) return; // a newer date has answered already
 
@@ -3037,6 +3054,7 @@ async function refreshGcash() {
     state.gcashFee = Number(totals.fee) || 0;
   }
   if (fund !== null) state.gcashFund = Number(fund) || 0;
+  state.loadProfitDay = moneyRound(loadDay && loadDay.profit);
   state.gcashFundDay = day;
   gcashFilter.rows = date ? found || [] : null;
   renderGcash();
@@ -3098,19 +3116,42 @@ function moneyWhen(iso) {
     : when.toLocaleString('en-PH', { dateStyle: 'medium', timeStyle: 'short' });
 }
 
+// A peso figure that never runs into float noise: everything here is money.
+const moneyRound = (n) => Math.round((Number(n) || 0) * 100) / 100;
+
 function renderMoney() {
   const sources = state.moneySources || [];
-  const total = Math.round(sources.reduce((sum, row) => sum + row.balance, 0) * 100) / 100;
-  $('#moneyTotal').textContent = peso(total);
-  $('#moneySources').textContent = String(sources.length);
+  const counter = state.moneyCounter || {
+    sales: 0,
+    collected: 0,
+    gcash: 0,
+    loads: 0,
+    moneyOut: 0,
+    total: 0,
+  };
+  const typedTotal = moneyRound(sources.reduce((sum, row) => sum + row.balance, 0));
+  $('#moneyTotal').textContent = peso(moneyRound(counter.total + typedTotal));
+  $('#moneySources').textContent = String(sources.length + 1);
   $('#moneyIn').textContent = peso(state.moneyIn);
   $('#moneyOut').textContent = peso(state.moneyOut);
 
-  // One card per source: what it is worth now. Pressing a card fills the form
-  // with that source, so a new figure for the same place takes one click.
-  $('#moneySourceCards').innerHTML = sources
-    .map(
-      (row) => `
+  // The counter is counted, not typed, so its card is not a button: there is
+  // nothing to enter for it and nothing to press. One card per typed source
+  // follows, and pressing one fills the form with that source, so a new figure
+  // for the same place takes one click.
+  $('#moneySourceCards').innerHTML =
+    `<div class="money-source-card is-calculated" title="Counted from Sales, Utang and GCash">
+        <span class="money-source-name">Counter</span>
+        <span class="money-source-balance">${peso(counter.total)}</span>
+        <span class="money-source-note">Sales ${peso(counter.sales)} · utang ${peso(
+      counter.collected
+    )} · GCash ${peso(counter.gcash)} · load ${peso(counter.loads)} · out ${peso(
+      counter.moneyOut
+    )}</span>
+      </div>` +
+    sources
+      .map(
+        (row) => `
       <button
         type="button"
         class="money-source-card ${row.balance < 0 ? 'negative' : ''}"
@@ -3132,7 +3173,7 @@ function renderMoney() {
 
   const list = $('#moneyList');
   if (!state.money.length) {
-    list.innerHTML = `<div class="empty-state"><span class="big">💰</span>No money recorded yet.<br />Add what the store holds — from the shop, from GCash, or from the food business.</div>`;
+    list.innerHTML = `<div class="empty-state"><span class="big">💰</span>No money entries yet.<br />The counter is counted for you from Sales, Utang and GCash. Add a source here only for money kept somewhere else — the rice bowls, a bank, capital.</div>`;
     return;
   }
   list.innerHTML = state.money
@@ -3159,21 +3200,285 @@ function renderMoney() {
     .join('');
 }
 
-// The balances and today's figures come from the database, which adds up every
-// entry; the list below is only the newest page of them.
+// The balances, today's figures and the day's close come from the database,
+// which adds up every entry; the list below is only the newest page of them.
 async function loadMoney() {
   try {
-    const today = dayBounds(localIsoDate(new Date()));
-    const data = await window.api.moneyOverview(today.from, today.to);
+    const day = localIsoDate(new Date());
+    const today = dayBounds(day);
+    const [data, close] = await Promise.all([
+      window.api.moneyOverview(today.from, today.to),
+      window.api.getDayClose(day).catch(() => null),
+    ]);
     state.money = (data && data.rows) || [];
     state.moneySources = (data && data.sources) || [];
+    state.moneyCounter = (data && data.counter) || null;
     state.moneyIn = Number(data && data.todayIn) || 0;
     state.moneyOut = Number(data && data.todayOut) || 0;
+    state.moneyClose = close || null;
     renderMoney();
+    renderMoneyClose();
   } catch (err) {
     toast(err.message || 'The money list could not be read.', { error: true, duration: 7000 });
   }
 }
+
+/* ------------------------------------------------------- ending the day */
+// The day's close, counted from the records the app already keeps: what the
+// counter took (sales and utang collections), the profit on the sales that know
+// what they cost, what customers still owe, and where GCash stands. Nothing is
+// typed and nothing is added to a balance — the same cash is never counted
+// twice.
+function dayFigures(data) {
+  const sales = (data.sales || []).filter((sale) => !sale.voided);
+  const cashSales = moneyRound(sales.reduce((sum, sale) => sum + saleCash(sale), 0));
+  const collected = moneyRound(
+    (data.payments || [])
+      .filter((payment) => isToday(payment.at))
+      .reduce((sum, payment) => sum + (Number(payment.amount) || 0), 0)
+  );
+  const priced = sales.filter((sale) => saleHasCost(sale));
+  const gcashIn = moneyRound(data.gcashTotals && data.gcashTotals.in);
+  const gcashOut = moneyRound(data.gcashTotals && data.gcashTotals.out);
+  const gcashFee = moneyRound(data.gcashTotals && data.gcashTotals.fee);
+  const counter = moneyRound(data.overview && data.overview.counter && data.overview.counter.total);
+  const pots = (data.overview && data.overview.sources) || [];
+  return {
+    sales: sales.length,
+    takings: moneyRound(cashSales + collected),
+    cashSales,
+    collected,
+    profit: moneyRound(priced.reduce((sum, sale) => sum + saleProfit(sale), 0)),
+    profitKnown: priced.length > 0,
+    owed: moneyRound(
+      (data.credit || [])
+        .filter((row) => row.balance > 0.004)
+        .reduce((sum, row) => sum + row.balance, 0)
+    ),
+    gcashIn,
+    gcashOut,
+    gcashFee,
+    gcashLeft: moneyRound((Number(data.gcashFund) || 0) + gcashIn - gcashOut),
+    moneyOut: moneyRound(data.overview && data.overview.todayOut),
+    counter,
+    onHand: moneyRound(counter + pots.reduce((sum, row) => sum + row.balance, 0)),
+  };
+}
+
+function renderMoneyClose() {
+  const box = $('#moneyClose');
+  const close = state.moneyClose;
+  if (!close || !close.at) {
+    box.hidden = true;
+    box.innerHTML = '';
+    return;
+  }
+  const figures = close.figures || {};
+  const when = `${new Date(`${close.day}T00:00:00`).toLocaleDateString('en-PH', {
+    dateStyle: 'medium',
+  })}, ${new Date(close.at).toLocaleTimeString('en-PH', { timeStyle: 'short' })}`;
+  const item = (label, value) =>
+    `<div class="money-close-item"><span class="money-close-label">${label}</span><span class="money-close-value">${value}</span></div>`;
+  box.innerHTML = `
+    <div class="money-close-head">
+      <span class="money-close-title">Today's close</span>
+      <span class="money-close-sub">Ended ${esc(when)}</span>
+    </div>
+    <div class="money-close-grid">
+      ${item('Store profit', figures.profitKnown === false ? '—' : peso(figures.profit))}
+      ${item('Money taken', peso(figures.takings))}
+      ${item('Utang collected', peso(figures.collected))}
+      ${item('Still owed', peso(figures.owed))}
+      ${item('GCash cash in', peso(figures.gcashIn))}
+      ${item('GCash cash out', peso(figures.gcashOut))}
+      ${item('GCash fee', peso(figures.gcashFee))}
+      ${item('Left in GCash', peso(figures.gcashLeft))}
+      ${item('Money out', peso(figures.moneyOut))}
+      ${item('Counter now', peso(figures.counter))}
+      ${item('Money on hand', peso(figures.onHand))}
+    </div>`;
+  box.hidden = false;
+}
+
+$('#moneyEndBtn').addEventListener('click', async () => {
+  const button = $('#moneyEndBtn');
+  button.disabled = true;
+  try {
+    const day = localIsoDate(new Date());
+    const bounds = dayBounds(day);
+    const [sales, payments, gcashTotals, gcashFund, overview, credit] = await Promise.all([
+      window.api.salesBetween(bounds.from, bounds.to),
+      window.api.creditPayments(5000),
+      window.api.gcashTotals(bounds.from, bounds.to),
+      window.api.getGcashFund(day),
+      window.api.moneyOverview(bounds.from, bounds.to),
+      window.api.listCredit(),
+    ]);
+    const figures = dayFigures({ sales, payments, gcashTotals, gcashFund, overview, credit });
+    const ok = await confirmBox(
+      'End today?',
+      `Money taken ${peso(figures.takings)}, profit ${
+        figures.profitKnown ? peso(figures.profit) : '—'
+      }, utang still owed ${peso(figures.owed)}, ${peso(figures.gcashLeft)} left in GCash, ${peso(
+        figures.onHand
+      )} on hand. This keeps today's close beside the money.${
+        state.moneyClose ? ' Pressing it again replaces the close saved today.' : ''
+      }`,
+      'Yes, end today'
+    );
+    if (!ok) return;
+    state.moneyClose = await window.api.closeDay({ day, figures });
+    await loadMoney();
+    beep('done');
+    toast(`Today's close saved — ${peso(figures.onHand)} on hand.`, { duration: 7000 });
+  } catch (err) {
+    beep('bad');
+    toast(err.message || 'Today could not be counted.', { error: true, duration: 7000 });
+  } finally {
+    button.disabled = false;
+  }
+});
+
+/* ------------------------------------------------------------------ load */
+// Load bought on Shopee and sold to a client is its own job, so it has its own
+// screen: what it cost, what the client paid, and the profit between them. Its
+// profit is money the shop keeps — the GCash screen shows it for the day and the
+// counter on the Money screen counts it in — but the records themselves live
+// here, where they are typed.
+function loadProfitText(profit) {
+  return profit < 0 ? `loss of ${peso(Math.abs(profit))}` : `profit of ${peso(profit)}`;
+}
+
+function renderLoad() {
+  const totals = state.loadTotals || { count: 0, cost: 0, sales: 0, profit: 0 };
+  $('#loadProfitToday').textContent = peso(totals.profit);
+  $('#loadCountToday').textContent = String(totals.count || 0);
+  $('#loadCostToday').textContent = peso(totals.cost);
+  $('#loadSalesToday').textContent = peso(totals.sales);
+
+  const list = $('#loadList');
+  if (!state.loads.length) {
+    list.innerHTML = `<div class="empty-state"><span class="big">📲</span>No load recorded yet.<br />Type what you paid in Shopee and what the client paid — the profit is worked out for you.</div>`;
+    return;
+  }
+  list.innerHTML = state.loads
+    .map((row) => {
+      const loss = row.profit < 0;
+      return `
+      <div class="load-row ${loss ? 'is-loss' : ''}" data-id="${esc(row.id)}">
+        <div class="load-when">${moneyWhen(row.at)}</div>
+        <div class="load-note">${esc(row.note || '')}</div>
+        <div class="load-money">
+          <div class="load-detail">Shopee ${peso(row.shopee)} · client ${peso(row.client)}</div>
+          <div class="load-profit-value">${loss ? '−' : '+'}${peso(
+        Math.abs(row.profit)
+      )} ${loss ? 'loss' : 'profit'}</div>
+        </div>
+        <div class="load-actions">
+          <button
+            type="button"
+            class="btn btn-ghost btn-sm btn-danger"
+            data-act="delete"
+            aria-label="Delete this load sold for ${peso(row.client)}"
+          >✕ Delete</button>
+        </div>
+      </div>`;
+    })
+    .join('');
+}
+
+// The profit is shown while the two amounts are still being typed, so a typo is
+// seen before it is saved. A client who paid less than Shopee was paid is a
+// loss, and is shown as one.
+function updateLoadPreview() {
+  const shopee = Math.max(0, Number($('#loadShopee').value) || 0);
+  const client = Math.max(0, Number($('#loadClient').value) || 0);
+  const profit = moneyRound(client - shopee);
+  const box = $('#loadPreview');
+  box.textContent = `Profit: ${peso(profit)}`;
+  box.classList.toggle('is-loss', profit < 0);
+}
+
+['#loadShopee', '#loadClient'].forEach((selector) => {
+  $(selector).addEventListener('input', updateLoadPreview);
+});
+
+async function loadLoads() {
+  try {
+    const bounds = dayBounds(localIsoDate(new Date()));
+    const [rows, totals] = await Promise.all([
+      window.api.listLoads(500),
+      window.api.loadTotals(bounds.from, bounds.to),
+    ]);
+    state.loads = rows || [];
+    state.loadTotals = totals || null;
+    renderLoad();
+    updateLoadPreview();
+  } catch (err) {
+    toast(err.message || 'The load records could not be read.', { error: true, duration: 7000 });
+  }
+}
+
+$('#loadForm').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const save = $('#loadForm button[type="submit"]');
+  save.disabled = true;
+  try {
+    const record = await window.api.createLoad({
+      shopee: $('#loadShopee').value,
+      client: $('#loadClient').value,
+      note: $('#loadNote').value,
+    });
+    state.loads.unshift(record);
+    $('#loadShopee').value = '';
+    $('#loadClient').value = '';
+    $('#loadNote').value = '';
+    await loadLoads();
+    beep('done');
+    toast(`Load saved — ${loadProfitText(record.profit)}.`);
+    $('#loadShopee').focus();
+  } catch (err) {
+    beep('bad');
+    toast(err.message || 'The load could not be saved.', { error: true, duration: 7000 });
+  } finally {
+    save.disabled = false;
+  }
+});
+
+$('#loadList').addEventListener('click', async (event) => {
+  const button = event.target.closest('button[data-act="delete"]');
+  if (!button) return;
+  const row = button.closest('.load-row');
+  const record = row && state.loads.find((r) => r.id === row.dataset.id);
+  if (!record) return;
+  const ok = await confirmBox(
+    'Delete this load?',
+    `A load sold for ${peso(record.client)} (paid ${peso(
+      record.shopee
+    )} in Shopee) will be removed, and its ${loadProfitText(
+      record.profit
+    )} will no longer be counted. This cannot be undone.`,
+    'Yes, delete'
+  );
+  if (!ok) return;
+  const allowed = await guardPin(
+    'PIN to delete a load',
+    `Load sold for ${peso(record.client)}, paid ${peso(record.shopee)} in Shopee.`
+  );
+  if (!allowed) return;
+  try {
+    await window.api.deleteLoad(record.id);
+    state.loads = state.loads.filter((r) => r.id !== record.id);
+    await loadLoads();
+    toast(`Deleted the load sold for ${peso(record.client)}.`);
+  } catch (err) {
+    toast(err.message || 'That load could not be deleted.', { error: true, duration: 7000 });
+  }
+});
+
+// The GCash card says how much load made that day; pressing it opens the Load
+// tab, where the records are.
+$('#gcashLoadChip').addEventListener('click', () => showScreen('load'));
 
 $('#moneyTypes').addEventListener('click', (event) => {
   const button = event.target.closest('button[data-type]');
@@ -4481,6 +4786,7 @@ async function init() {
   await loadChangeFund();
   await refreshGcash();
   await loadMoney();
+  await loadLoads();
   await refreshHolds();
   await loadCredit();
   renderCart();

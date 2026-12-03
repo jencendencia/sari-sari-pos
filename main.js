@@ -119,6 +119,16 @@ function openDb() {
       amount REAL NOT NULL DEFAULT 0,
       updated_at TEXT NOT NULL DEFAULT ''
     );
+    -- Load: bought on Shopee, sold to a client. What it cost and what it was
+    -- sold for are kept, so the profit between them can be added up for the
+    -- day and a figure typed wrongly can be seen and deleted.
+    CREATE TABLE IF NOT EXISTS loads (
+      id TEXT PRIMARY KEY,
+      at TEXT NOT NULL,
+      shopee REAL NOT NULL DEFAULT 0,
+      client REAL NOT NULL DEFAULT 0,
+      note TEXT NOT NULL DEFAULT ''
+    );
     -- Money the store holds, listed by where it came from: the shop's own
     -- counter, GCash, the food business. A row is money put in or taken out,
     -- and a source is worth everything put in for it less everything taken out.
@@ -131,6 +141,14 @@ function openDb() {
       note TEXT NOT NULL DEFAULT ''
     );
     CREATE INDEX IF NOT EXISTS idx_money_source ON money(source);
+    -- The day's close: the figures End today counted, kept as they stood at that
+    -- moment. The sales, utang and GCash it counts are already in the books, so
+    -- a close is never added to a balance — that is why it has its own table.
+    CREATE TABLE IF NOT EXISTS day_close (
+      day TEXT PRIMARY KEY,
+      at TEXT NOT NULL,
+      figures TEXT NOT NULL DEFAULT '{}'
+    );
     -- Stock added back by hand (a delivery, a trip to the wholesaler) is kept
     -- with its moment, so a product can be asked when it was restocked and by
     -- how much. A sale only takes stock away and never writes here.
@@ -1485,19 +1503,144 @@ ipcMain.handle('gcash:fund-set', (_event, payload) => {
 });
 
 // ---------------------------------------------------------------------------
+// Load (bought on Shopee, sold to a client)
+// ---------------------------------------------------------------------------
+// A load is not a sari-sari sale: no shelf is touched. What it cost in Shopee
+// and what the client paid are both typed, and the profit is the difference —
+// ₱45 paid in Shopee and ₱55 paid by the client is ₱10 of profit.
+ipcMain.handle('loads:list', (_event, limit) => {
+  const max = Math.max(1, Math.min(2000, asNumber(limit, 500)));
+  return openDb().all('SELECT * FROM loads ORDER BY at DESC LIMIT ?', [max]);
+});
+
+// The day's load figures, added up by the database: the list on screen holds
+// only the newest records, which could understate a busy day.
+ipcMain.handle('loads:totals', (_event, payload) => {
+  const from = String((payload && payload.from) || '');
+  const to = String((payload && payload.to) || '');
+  if (!from || !to) throw new Error('Pick the day to add up.');
+  const row = openDb().get(
+    'SELECT COUNT(*) AS count, COALESCE(SUM(shopee), 0) AS cost, COALESCE(SUM(client), 0) AS sales, COALESCE(SUM(client - shopee), 0) AS profit FROM loads WHERE at >= ? AND at <= ?',
+    [from, to]
+  );
+  return {
+    count: Number(row && row.count) || 0,
+    cost: moneyRound(row && row.cost),
+    sales: moneyRound(row && row.sales),
+    profit: moneyRound(row && row.profit),
+  };
+});
+
+ipcMain.handle('loads:create', (_event, payload) => {
+  const shopee = moneyRound(Math.max(0, asNumber(payload && payload.shopee)));
+  const client = moneyRound(Math.max(0, asNumber(payload && payload.client)));
+  if (!(shopee > 0)) throw new Error('Type what you paid in Shopee.');
+  if (!(client > 0)) throw new Error('Type what the client paid.');
+  const note = String((payload && payload.note) || '')
+    .trim()
+    .slice(0, 120);
+  const record = {
+    id: uid(),
+    at: new Date().toISOString(),
+    shopee,
+    client,
+    note,
+    // The profit is never stored: it is the two figures less each other, so it
+    // can never disagree with them after a correction.
+    profit: moneyRound(client - shopee),
+  };
+  openDb().run('INSERT INTO loads (id, at, shopee, client, note) VALUES (?,?,?,?,?)', [
+    record.id,
+    record.at,
+    record.shopee,
+    record.client,
+    record.note,
+  ]);
+  return record;
+});
+
+ipcMain.handle('loads:delete', (_event, id) => {
+  const key = String(id || '').trim();
+  if (!key) throw new Error('That load is not on screen any more.');
+  const removed = openDb().run('DELETE FROM loads WHERE id = ?', [key]);
+  if (!removed.changes) throw new Error('That load is not there any more.');
+  return { id: key };
+});
+
+// ---------------------------------------------------------------------------
 // Money by source
 // ---------------------------------------------------------------------------
-// What the store is holding, kept by where it came from. A row is money put in
-// or taken out; a source's balance is all of it added up by the database over
-// the whole history, not worked out from the newest page of rows on screen.
+// What the store is holding, kept by where it came from.
+//
+// The counter's money is never typed. It is counted from records the app already
+// keeps: a sale brings cash in (an utang sale only the part paid at the counter),
+// a collected utang brings in what was owed, a GCash cash in brings the
+// customer's cash to the drawer while a cash out hands cash over — and the fee
+// charged for either stays in the drawer. A Money out row with the counter (or
+// GCash) as its source takes cash away, so the drawer can still be emptied or a
+// supplier paid. Every other source — rice bowls, capital, a bank — is typed in.
+// "Store" is the name the counter was typed under before it was counted, so it
+// is the same pot: rows from then are left in the list to be deleted, but they
+// are not counted again on top of the sales that already hold that cash.
+const POOLS = { counter: 'Counter', store: 'Counter', gcash: 'GCash' };
+const POOL_SOURCES = "lower(source) IN ('counter', 'store', 'gcash')";
+
+// The card name of a source the app counts for you, or '' for a pot the shop
+// types itself. Case and stray spaces do not matter: "gcash" is "GCash".
+function poolName(source) {
+  return POOLS[String(source || '').trim().toLowerCase()] || '';
+}
+
+// Why money cannot be typed in for a counted pot, said in the words the shop
+// needs: it is already counted somewhere, and how cash still leaves it.
+function poolMessage(pool) {
+  if (pool === 'Counter') {
+    return "The counter's money is already counted from Sales, Utang and GCash, so it is not typed in. Use Money out to take cash out of the drawer, or type another source like Rice bowls.";
+  }
+  return 'GCash cash is counted from the GCash screen — record the cash in there. Use Money out to take cash out, or type another source like Rice bowls.';
+}
+
+const moneyRound = (n) => Math.round((Number(n) || 0) * 100) / 100;
+
+// The counter's balance, added up by the database over the whole history: the
+// list on screen holds only the newest page of rows, which could understate it.
+function counterMoney(conn) {
+  const sales = conn.get(
+    'SELECT COALESCE(SUM(CASE WHEN credit = 1 THEN MIN(paid, total) ELSE total END), 0) AS total FROM sales WHERE voided = 0'
+  );
+  const collected = conn.get('SELECT COALESCE(SUM(amount), 0) AS total FROM credit_payments');
+  const gcash = conn.get(
+    "SELECT COALESCE(SUM(CASE WHEN type = 'out' THEN -amount ELSE amount END), 0) AS net, COALESCE(SUM(payment), 0) AS fees FROM gcash"
+  );
+  const out = conn.get(
+    `SELECT COALESCE(SUM(amount), 0) AS total FROM money WHERE type = 'out' AND ${POOL_SOURCES}`
+  );
+  // Load profit is money the shop keeps: the client paid more than Shopee was
+  // paid, and the difference stayed here.
+  const loads = conn.get('SELECT COALESCE(SUM(client - shopee), 0) AS total FROM loads');
+  const parts = {
+    sales: moneyRound(sales && sales.total),
+    collected: moneyRound(collected && collected.total),
+    gcash: moneyRound((Number(gcash && gcash.net) || 0) + (Number(gcash && gcash.fees) || 0)),
+    loads: moneyRound(loads && loads.total),
+    moneyOut: moneyRound(out && out.total),
+  };
+  parts.total = moneyRound(
+    parts.sales + parts.collected + parts.gcash + parts.loads - parts.moneyOut
+  );
+  return parts;
+}
+
 ipcMain.handle('money:overview', (_event, payload) => {
   const from = String((payload && payload.from) || '');
   const to = String((payload && payload.to) || '');
   const conn = openDb();
   const rows = conn.all('SELECT * FROM money ORDER BY at DESC LIMIT 500');
+  // Only the pots the shop typed in itself: the counter and GCash are counted,
+  // and their rows only ever take cash out of the drawer.
   const sources = conn
     .all(
-      "SELECT source, SUM(CASE WHEN type = 'out' THEN -amount ELSE amount END) AS balance, COUNT(*) AS entries FROM money GROUP BY source ORDER BY source COLLATE NOCASE"
+      `SELECT source, SUM(CASE WHEN type = 'out' THEN -amount ELSE amount END) AS balance, COUNT(*) AS entries FROM money WHERE NOT (${POOL_SOURCES}) GROUP BY source ORDER BY source COLLATE NOCASE`
     )
     .map((row) => ({
       source: row.source,
@@ -1518,15 +1661,22 @@ ipcMain.handle('money:overview', (_event, payload) => {
         else totals.in = sum;
       });
   }
-  return { rows, sources, todayIn: totals.in, todayOut: totals.out };
+  return { rows, sources, todayIn: totals.in, todayOut: totals.out, counter: counterMoney(conn) };
 });
 
 ipcMain.handle('money:create', (_event, payload) => {
-  const source = String((payload && payload.source) || '')
+  const typed = String((payload && payload.source) || '')
     .trim()
     .slice(0, 40);
-  if (!source) throw new Error('Type where the money came from, like Store, GCash or Rice bowls.');
+  if (!typed) throw new Error('Type where the money is kept, like Rice bowls or Capital.');
   const type = payload && payload.type === 'out' ? 'out' : 'in';
+  const pool = poolName(typed);
+  // Money for a counted pot is already in the books; typing it in as money in
+  // would count the same cash twice. Taking cash out of it is still allowed.
+  if (pool && type === 'in') throw new Error(poolMessage(pool));
+  // A counted pot is stored the one way its card spells it, so "gcash" and
+  // "GCash" take cash from the same pot.
+  const source = pool || typed;
   const amount = Math.round(Math.max(0, asNumber(payload && payload.amount)) * 100) / 100;
   if (!(amount > 0)) throw new Error('Type the amount of money.');
   const note = String((payload && payload.note) || '')
@@ -1550,6 +1700,40 @@ ipcMain.handle('money:delete', (_event, id) => {
   const removed = openDb().run('DELETE FROM money WHERE id = ?', [key]);
   if (!removed.changes) throw new Error('That money entry is not there any more.');
   return { id: key };
+});
+
+// ---------------------------------------------------------------------------
+// End today (the day's close)
+// ---------------------------------------------------------------------------
+// End today counts what the day made and what is still owed, and keeps that
+// close beside the money. The figures are read from the sales, utang and GCash
+// records themselves, so a close never adds a peso to any balance — it is the
+// day written down, not money counted twice. One close per day: ending the same
+// day again replaces its figures.
+ipcMain.handle('money:close-day', (_event, payload) => {
+  const day = cleanDay(payload && payload.day);
+  const figures =
+    payload && payload.figures && typeof payload.figures === 'object' ? payload.figures : {};
+  const at = new Date().toISOString();
+  const text = JSON.stringify(figures);
+  const conn = openDb();
+  const updated = conn.run('UPDATE day_close SET at = ?, figures = ? WHERE day = ?', [at, text, day]);
+  if (!updated.changes) {
+    conn.run('INSERT INTO day_close (day, at, figures) VALUES (?,?,?)', [day, at, text]);
+  }
+  return { day, at, figures };
+});
+
+ipcMain.handle('money:close-get', (_event, day) => {
+  const row = openDb().get('SELECT * FROM day_close WHERE day = ?', [cleanDay(day)]);
+  if (!row) return null;
+  let figures = {};
+  try {
+    figures = JSON.parse(row.figures) || {};
+  } catch (err) {
+    figures = {}; // a close whose figures cannot be read is still a close
+  }
+  return { day: row.day, at: row.at, figures };
 });
 
 // ---------------------------------------------------------------------------

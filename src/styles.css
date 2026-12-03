@@ -1443,6 +1443,189 @@ main {
   opacity: 1;
 }
 
+/* The card the app counts for you: it looks like the others, but it is not a
+   button, because there is nothing to type for it. */
+.money-source-card.is-calculated {
+  cursor: default;
+  border-top-color: var(--go);
+}
+
+#gcashLoadChip {
+  cursor: pointer;
+}
+
+.money-source-card.is-calculated:hover {
+  background: var(--paper);
+}
+
+.money-toolbar {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 12px;
+}
+
+.money-toolbar-note {
+  font-size: 13px;
+  color: var(--ink-soft);
+}
+
+/* The day's close sits above the form: the figures End today counted, kept
+   beside the money without ever being added to it. */
+.money-close {
+  flex: 0 0 auto;
+  padding: 10px 14px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-left: 7px solid var(--sun);
+  border-radius: var(--radius-ctl);
+  box-shadow: var(--shadow-soft);
+}
+
+.money-close[hidden] {
+  display: none;
+}
+
+.money-close-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 12px;
+  margin-bottom: 8px;
+}
+
+.money-close-title {
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ink-soft);
+}
+
+.money-close-sub {
+  font-size: 12px;
+  color: var(--ink-soft);
+}
+
+.money-close-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(135px, 1fr));
+  gap: 8px 16px;
+}
+
+.money-close-item {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.money-close-label {
+  font-size: 12px;
+  color: var(--ink-soft);
+}
+
+.money-close-value {
+  font-size: 17px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------------------------------------------------------------- load */
+/* Load has its own screen: the two amounts on top, the day's profit, then the
+   records. The rows reuse the GCash list, so money reads the same everywhere. */
+#screen-load.active {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+#loadShopee,
+#loadClient {
+  width: 150px;
+}
+
+#loadNote {
+  width: 260px;
+}
+
+.load-profit {
+  flex: 0 0 auto;
+  font-size: 20px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--go);
+}
+
+.load-profit.is-loss {
+  color: var(--danger);
+}
+
+.load-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-left: 7px solid var(--go);
+  border-radius: var(--radius-ctl);
+  box-shadow: var(--shadow-soft);
+  padding: 10px 14px;
+}
+
+.load-row.is-loss {
+  border-left-color: var(--danger);
+}
+
+.load-when {
+  font-size: 16px;
+  font-weight: 700;
+  min-width: 190px;
+}
+
+.load-note {
+  flex: 1;
+  min-width: 0;
+  color: var(--ink-soft);
+  font-size: 15px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.load-money {
+  text-align: right;
+}
+
+.load-detail {
+  color: var(--ink-soft);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.load-profit-value {
+  font-size: 19px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--go);
+}
+
+.load-row.is-loss .load-profit-value {
+  color: var(--danger);
+}
+
+.load-actions {
+  display: flex;
+  gap: 6px;
+  opacity: 0.45;
+  transition: opacity 0.12s ease;
+}
+
+.load-row:hover .load-actions,
+.load-actions:focus-within {
+  opacity: 1;
+}
+
 /* --------------------------------------------------------------- history */
 .hist-summary {
   display: grid;

@@ -177,19 +177,54 @@ the stock list honest without typing much.
   then describe that day too, so an old day can be read and checked in full.
 - The amount and the reference number are both required, and are checked in the
   main process before anything is written.
+- The cash a GCash transaction moves is part of the shop's money, so it shows on
+  the **Money** screen: a cash in brings the amount to the counter, a cash out
+  takes it away, and the fee you charged stays in the drawer.
+
+**Load** (📲 in the tab bar)
+- A load bought on Shopee and sold to a client is recorded here with the two
+  amounts that matter: **Paid in Shopee** — what the load cost you — and **Paid
+  by client** — what the customer handed over. Type ₱45 and ₱55 and the profit
+  is ₱10, worked out as you type so a typo is seen before it is saved.
+- **Save load** keeps the record with its time and an optional note (for example
+  *Globe 50 load*), and the list beneath shows what each one cost, what it sold
+  for and the profit between them. A client who paid less than Shopee was paid
+  is shown as a loss in red, not hidden.
+- The cards add up today: **Profit today**, **Loads today**, **Paid in Shopee
+  today** and **Paid by clients today**, all added up by the database over the
+  whole day. The **GCash** screen shows the same day's load profit as its own
+  card; press it to come back here.
+- Load profit is money the shop keeps, so the **Counter** on the **Money** screen
+  counts it in — it is never typed there a second time. **✕ Delete** asks first,
+  and the PIN is asked for when one is set.
 
 **Money** (💰 in the tab bar)
-- What the store is holding, kept by where it came from: the shop's counter,
-  **GCash**, the **food business** (rice bowls), or anything else typed in the
-  **Source** box. Sources already used are offered in that box, so the same name
-  keeps its money on one line.
-- Pick **Money in** or **Money out**, type the source, the amount and an
-  optional note, then press **Save money**. Each source's balance is everything
-  put in for it less everything taken out, and **Money on hand** adds all the
-  sources together.
-- The cards above the list show one card per source with its balance; press one
-  to fill the form with that source. **Money in today** and **Money out today**
-  count only what was entered today.
+- The **Counter** is counted for you and is never typed in: every sale that was
+  not voided (an utang sale counts only the part paid at the counter), every
+  utang payment collected, load profit, the cash a GCash cash in brought in and
+  the fee you charged, less the cash a GCash cash out handed over and less every
+  **Money out** whose source is **Counter** or **GCash**. Its card shows those
+  parts beneath the balance, so the figure can be followed.
+- Everything else is a pot you keep money in — the **rice bowls**, **capital**, a
+  bank, a relative holding the day's sales. Pick **Money in** or **Money out**,
+  type the source, the amount and an optional note, then press **Save money**.
+  Each source's balance is everything put in for it less everything taken out,
+  and **Money on hand** adds the counter and every one of those sources together.
+- Typing **Counter** or **GCash** as **Money in** is refused, because that cash is
+  already counted — the app says so in plain words. Both are still allowed as
+  **Money out**, which is how cash leaves the drawer: a supplier, a delivery, a
+  withdrawal. The GCash wallet itself is kept on the GCash screen; only the cash
+  it moves belongs to the counter.
+- The cards show one card per pot with its balance; press a typed card to fill
+  the form with that source. Sources already used are offered in the **Source**
+  box, so the same name keeps its money on one line. **Money in today** and
+  **Money out today** count only what was typed in today.
+- **End today** counts the day and keeps the close above the form: the shop's
+  profit, the money taken, the utang collected today, what customers still owe,
+  GCash cash in, cash out, fee and what is left, the money taken out today, the
+  counter and the money on hand. It asks first — *No, go back* starts selected —
+  and pressing it again replaces that day's close. It never adds a peso to a
+  balance: the sales, utang and GCash it counts are already in the books.
 - Every entry is listed with its time, source, note and a signed amount — **+**
   for money in, **−** for money out — and **✕ Delete** asks first, then removes
   it and changes that source's balance. The balances are added up by the
@@ -200,7 +235,8 @@ and the low-stock warning level.
 
 **PIN for void and delete** (also in ⚙️ Store settings)
 - Set 4 to 8 digits in Settings and press **Save**. After that a sale can only
-  be **voided**, and an item, a GCash record or a frozen sale only **deleted**,
+  be **voided**, and an item, a GCash record, a load or a frozen sale only
+  **deleted**,
   once the PIN is typed into the box that appears — Cancel or Escape leaves
   everything as it was. Type a new PIN to change it, or tick **Remove the PIN**
   to stop being asked.
