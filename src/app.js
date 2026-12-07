@@ -299,15 +299,6 @@ document.addEventListener('keydown', (event) => {
     return;
   }
 
-  // The receipt takes the same key: F1 starts the next sale without reaching
-  // for the mouse, which is the whole point at a busy counter.
-  if (modal && modal.id === 'modal-receipt') {
-    if (event.key !== 'F1') return;
-    event.preventDefault();
-    if (!$('#newSaleBtn').hidden) $('#newSaleBtn').click();
-    return;
-  }
-
   // Any other dialog (a form, a confirm, an old receipt) keeps its keys.
   if (modal || state.screen !== 'sell') return;
 
@@ -1001,6 +992,9 @@ let lastKeyTime = 0;
 
 document.addEventListener('keydown', (event) => {
   if (state.locked) return; // no scanning into an app that is not activated
+  // A key held with Ctrl is a shortcut, never a scan: the letters that open the
+  // tabs must not collect into a barcode waiting for Enter.
+  if (event.ctrlKey || event.metaKey || event.altKey) return;
   const active = document.activeElement;
   const typing =
     active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.isContentEditable);
@@ -1053,6 +1047,37 @@ function showScreen(name) {
 }
 
 $$('.tab').forEach((tab) => tab.addEventListener('click', () => showScreen(tab.dataset.screen)));
+
+// One key per tab, printed on it: Ctrl+S Sell, Ctrl+I Inventory, Ctrl+A Sales,
+// Ctrl+R Reports, Ctrl+U Utang, Ctrl+G GCash, Ctrl+L Load, Ctrl+M Money. They
+// work from anywhere in the app, so a screen is one keystroke away mid-sale. A
+// dialog keeps the keyboard while it is open — its form still selects all with
+// Ctrl+A — and a locked app takes no keys at all.
+const screenKeys = {
+  s: 'sell',
+  i: 'inventory',
+  a: 'history',
+  g: 'gcash',
+  u: 'credit',
+  r: 'reports',
+  l: 'load',
+  m: 'money',
+};
+
+document.addEventListener('keydown', (event) => {
+  if (!event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+  const name = screenKeys[String(event.key || '').toLowerCase()];
+  if (!name) return;
+  if (state.locked) return;
+  if (topModal()) return;
+  event.preventDefault();
+  if (state.screen === name) return;
+  // The field that had the caret is about to be hidden: let it go, so the keys
+  // typed next cannot land in a box nobody can see.
+  const active = document.activeElement;
+  if (active && active.blur) active.blur();
+  showScreen(name);
+});
 
 /* --------------------------------------------------------- item picker */
 function openPicker() {
@@ -2230,6 +2255,7 @@ function renderPayment() {
           ? 'Exact amount — nothing to give back'
           : 'Hand this back to the customer';
   $('#finishBtn').disabled = !(cash >= total && total > 0);
+  renderPayPreview();
 }
 
 // Completing a sale opens the cash box already filled in with the exact total,
@@ -2329,7 +2355,13 @@ async function bookSale(paid, options = {}) {
     renderCart();
     closeModal('modal-pay');
     closeModal('modal-utang');
-    showReceipt(sale, true);
+    // Nothing waits behind the pay screen any more: the sale is booked and the
+    // counter is free at once, with the change said one last time. The scanner
+    // takes the cursor back so the next barcode can be scanned straight away.
+    focusScanner();
+    if (!onCredit) {
+      toast(sale.change > 0 ? `Sale complete — give back ${peso(sale.change)}.` : 'Sale complete.');
+    }
     updateToday();
     if (onCredit) {
       await loadCredit();
@@ -2459,20 +2491,25 @@ function receiptHtml(sale) {
     <div class="receipt-thanks">Salamat po! Please come again.</div>`;
 }
 
-function showReceipt(sale, isNew) {
-  $('#receiptPaper').innerHTML = receiptHtml(sale);
-  $('#receiptChange').textContent = peso(sale.change);
-  $('#changeBanner').hidden = false;
-  $('#newSaleBtn').hidden = !isNew;
-  openModal('modal-receipt');
+// The receipt is drawn beside the cash box while the money is still on the
+// counter, so it reads exactly like the slip that will be printed: the cart, the
+// cash typed and the change that follows. Printing from here prints that paper.
+function renderPayPreview() {
+  const total = cartTotal();
+  const paid = cashValue();
+  $('#payPaper').innerHTML = receiptHtml({
+    at: new Date().toISOString(),
+    items: state.cart,
+    total,
+    paid,
+    // Cash short of the total is never shown as change; the sale cannot be booked
+    // until it covers the total anyway.
+    change: Math.max(0, Math.round((paid - total) * 100) / 100),
+  });
 }
 
-$('#printBtn').addEventListener('click', () => window.print());
+$('#payPrintBtn').addEventListener('click', () => window.print());
 $('#viewPrintBtn').addEventListener('click', () => window.print());
-$('#newSaleBtn').addEventListener('click', () => {
-  closeModal('modal-receipt');
-  focusScanner();
-});
 
 /* --------------------------------------------------------------- history */
 function isToday(iso) {
@@ -2541,6 +2578,9 @@ function saleProfit(sale) {
    is narrowed to is kept here beside the last answer, so re-drawing the list
    after a void does not have to ask the database again. */
 const histFilter = { date: '', text: '', sales: null, seq: 0 };
+// Whether the rows put out of the way are shown too. Hiding a sale changes no
+// figure anywhere: it only takes a row out of this list.
+let histShowHidden = false;
 
 // The day a sale was rung up on, read on this computer's calendar rather than in
 // UTC: a sale at 7pm here must not land on tomorrow's page.
@@ -2614,11 +2654,15 @@ function histItemsText(sale) {
 function histRowHtml(sale) {
   const when = new Date(sale.at).toLocaleTimeString('en-PH', { timeStyle: 'short' });
   return `
-      <div class="hist-row${sale.voided ? ' is-voided' : ''}" data-id="${esc(sale.id)}">
+      <div class="hist-row${sale.voided ? ' is-voided' : ''}${
+        sale.hidden ? ' is-hidden' : ''
+      }" data-id="${esc(sale.id)}">
         <div class="hist-when">${when}</div>
         <div class="hist-items">${histItemsText(sale)}${
           sale.voided ? '<span class="void-tag">Voided</span>' : ''
-        }${sale.credit ? `<span class="void-tag utang-tag">Utang — ${esc(sale.customer)}</span>` : ''}</div>
+        }${sale.credit ? `<span class="void-tag utang-tag">Utang — ${esc(sale.customer)}</span>` : ''}${
+          sale.hidden ? '<span class="void-tag hide-tag">Hidden</span>' : ''
+        }</div>
         <div class="hist-money">
           <div class="hist-total">${peso(saleCash(sale))}${
             sale.credit ? `<span class="utang-note">of ${peso(sale.total)}</span>` : ''
@@ -2637,23 +2681,54 @@ function histRowHtml(sale) {
             ? ''
             : '<button type="button" class="btn btn-ghost" data-act="void">Void sale</button>'
         }
+        ${
+          sale.hidden
+            ? '<button type="button" class="btn btn-ghost" data-act="unhide">Unhide</button>'
+            : '<button type="button" class="btn btn-ghost" data-act="hide">Hide</button>'
+        }
       </div>`;
+}
+
+// What a search found, added up over every sale it returned rather than only the
+// page listed below it: the profit on the sales whose items know what they cost.
+// A voided sale is left out, and with no cost typed anywhere the profit is
+// unknown rather than zero, so the screen never claims a profit it cannot know.
+function histFoundProfit(found) {
+  const priced = found.filter((sale) => !sale.voided && saleHasCost(sale));
+  return priced.length
+    ? Math.round(priced.reduce((sum, sale) => sum + saleProfit(sale), 0) * 100) / 100
+    : null;
 }
 
 function renderHistory() {
   updateToday();
   const filtered = !!(histFilter.date || histFilter.text);
-  const sales = (filtered ? histFilter.sales || [] : state.sales).slice(0, 300);
+  const found = filtered ? histFilter.sales || [] : state.sales;
+  const sales = found.slice(0, 300);
   $('#histClearBtn').hidden = !filtered;
+  // A hidden row keeps its place in the day's money, so the day line is worked
+  // out from every sale of that day and only the row itself is left out.
+  const hiddenCount = found.filter((sale) => sale.hidden).length;
+  $('#histHiddenBtn').hidden = hiddenCount === 0;
+  $('#histHiddenCount').textContent = hiddenCount;
+  $('#histHiddenLabel').textContent = histShowHidden ? 'Show hidden' : 'Hidden';
+  const shown = histShowHidden ? sales : sales.filter((sale) => !sale.hidden);
+  // Searching a day also answers what that day made: the count and the profit
+  // sit in the same line, so the day picked in the box is read in one glance.
+  const profit = histFoundProfit(found);
   $('#histNote').textContent = filtered
-    ? `${sales.length} sale(s) found${
+    ? `${found.length} sale(s) found${
         histFilter.date
           ? ` on ${new Date(`${histFilter.date}T00:00:00`).toLocaleDateString('en-PH', {
               dateStyle: 'long',
             })}`
           : ''
-      }`
+      } · ${profit === null ? 'profit —' : `profit ${peso(profit)}`}`
     : '';
+  $('#histNote').title =
+    filtered && profit === null
+      ? 'No item in these sales has an Original price typed, so there is no profit to count.'
+      : '';
   const list = $('#histList');
   if (!sales.length) {
     list.innerHTML = filtered
@@ -2663,9 +2738,13 @@ function renderHistory() {
       : `<div class="empty-state"><span class="big">🧾</span>No sales yet today.<br />Finished sales appear here.</div>`;
     return;
   }
+  if (!shown.length) {
+    list.innerHTML = `<div class="empty-state"><span class="big">🙈</span>Every sale here is hidden.<br />Press <b>Hidden ${hiddenCount}</b> above to see them.</div>`;
+    return;
+  }
   const rows = [];
   let current = '';
-  for (const sale of sales) {
+  for (const sale of shown) {
     const key = dayKey(sale.at);
     if (key !== current) {
       rows.push(histDayHtml(key, sales));
@@ -2727,6 +2806,10 @@ $('#histList').addEventListener('click', (event) => {
     voidSale(sale);
     return;
   }
+  if (button.dataset.act === 'hide' || button.dataset.act === 'unhide') {
+    hideSale(sale, button.dataset.act === 'hide');
+    return;
+  }
   $('#viewPaper').innerHTML = receiptHtml(sale);
   openModal('modal-view');
 });
@@ -2746,6 +2829,11 @@ $('#histClearBtn').addEventListener('click', () => {
   $('#histDate').value = '';
   $('#histSearch').value = '';
   refreshHistory();
+});
+
+$('#histHiddenBtn').addEventListener('click', () => {
+  histShowHidden = !histShowHidden;
+  renderHistory();
 });
 
 // Voiding puts the items back on the shelf and keeps the record, flagged: the
@@ -2786,6 +2874,29 @@ async function voidSale(sale) {
   } catch (err) {
     beep('bad');
     toast(err.message || 'The sale could not be voided.', { error: true, duration: 7000 });
+  }
+}
+
+// Hiding a row only sets it aside: the sale is still in the day's money and its
+// stock is untouched, so nothing on the books changes and Unhide brings it back.
+async function hideSale(sale, hidden) {
+  try {
+    const saved = await window.api.hideSale(sale.id, hidden);
+    sale.hidden = !!(saved && saved.hidden);
+    // A searched-for row is its own copy, so the sale kept in memory follows too.
+    const known = state.sales.find((s) => s.id === sale.id);
+    if (known) known.hidden = sale.hidden;
+    const found = (histFilter.sales || []).find((s) => s.id === sale.id);
+    if (found) found.hidden = sale.hidden;
+    renderHistory();
+    toast(
+      hidden
+        ? `Sale hidden. It still counts in the day — press Hidden ${$('#histHiddenCount').textContent} to see it again.`
+        : 'Sale is back in the list.'
+    );
+  } catch (err) {
+    beep('bad');
+    toast(err.message || 'That sale could not be hidden.', { error: true, duration: 7000 });
   }
 }
 
@@ -3108,6 +3219,8 @@ $('#gcashFundForm').addEventListener('submit', async (event) => {
 // that source, less everything taken out — and every entry is listed underneath,
 // newest first, so a figure typed wrongly can be seen and deleted.
 let moneyType = 'in';
+// The old entry the Count it dialog is moving onto a pot the shop keeps itself.
+let moneyCountId = null;
 
 function moneyWhen(iso) {
   const when = new Date(iso);
@@ -3134,6 +3247,22 @@ function renderMoney() {
   $('#moneySources').textContent = String(sources.length + 1);
   $('#moneyIn').textContent = peso(state.moneyIn);
   $('#moneyOut').textContent = peso(state.moneyOut);
+
+  // Money that is listed but left out of the total says so here, above the cards:
+  // without it the money on hand looks short with nothing to explain the gap.
+  const left = state.moneyNotCounted || { total: 0, entries: 0 };
+  const notice = $('#moneyNotCounted');
+  if (left.entries > 0) {
+    notice.innerHTML = `
+      <span class="money-notice-title">${peso(left.total)} in ${left.entries} old ${
+      left.entries === 1 ? 'entry is' : 'entries are'
+    } not counted</span>
+      <span class="money-notice-text">The counter already holds that cash — sales, utang, GCash and load profit are counted from their own records, so a row typed as <b>Store</b>, or as <b>GCash</b> money in, is left out of the total. Press <b>➕ Count it</b> to keep that money under a pot you keep yourself, or delete the row if the counter already has the cash.</span>`;
+    notice.hidden = false;
+  } else {
+    notice.hidden = true;
+    notice.innerHTML = '';
+  }
 
   // The counter is counted, not typed, so its card is not a button: there is
   // nothing to enter for it and nothing to press. One card per typed source
@@ -3179,15 +3308,36 @@ function renderMoney() {
   list.innerHTML = state.money
     .map((row) => {
       const moneyIn = row.type !== 'out';
+      // An old row left out of every figure keeps its place in the list, but it
+      // says so: the same cash is counted from sales, utang or GCash already.
+      const counted = row.counted !== false;
       return `
-      <div class="money-row ${moneyIn ? 'is-in' : 'is-out'}" data-id="${esc(row.id)}">
+      <div class="money-row ${moneyIn ? 'is-in' : 'is-out'}${
+        counted ? '' : ' is-uncounted'
+      }" data-id="${esc(row.id)}">
         <div class="money-when">${moneyWhen(row.at)}</div>
-        <div class="money-source">${esc(row.source)}</div>
+        <div class="money-source">
+          <span>${esc(row.source)}</span>${
+            counted
+              ? ''
+              : '<span class="money-badge" title="The counter already holds this cash, so this row is left out of the total">Not counted</span>'
+          }
+        </div>
         <div class="money-note">${esc(row.note || '')}</div>
-        <div class="money-amount ${moneyIn ? '' : 'is-out'}">${moneyIn ? '+' : '−'}${peso(
-        row.amount
-      )}</div>
-        <div class="money-actions">
+        <div class="money-amount ${moneyIn ? '' : 'is-out'}${
+        counted ? '' : ' is-uncounted'
+      }">${moneyIn ? '+' : '−'}${peso(row.amount)}</div>
+        <div class="money-actions">${
+          counted
+            ? ''
+            : `
+          <button
+            type="button"
+            class="btn btn-ghost btn-sm"
+            data-act="count"
+            aria-label="Count this money in of ${peso(row.amount)} under a pot you keep"
+          >➕ Count it</button>`
+        }
           <button
             type="button"
             class="btn btn-ghost btn-sm btn-danger"
@@ -3213,6 +3363,7 @@ async function loadMoney() {
     state.money = (data && data.rows) || [];
     state.moneySources = (data && data.sources) || [];
     state.moneyCounter = (data && data.counter) || null;
+    state.moneyNotCounted = (data && data.notCounted) || null;
     state.moneyIn = Number(data && data.todayIn) || 0;
     state.moneyOut = Number(data && data.todayOut) || 0;
     state.moneyClose = close || null;
@@ -3519,6 +3670,40 @@ $('#moneyForm').addEventListener('submit', async (event) => {
   } catch (err) {
     beep('bad');
     toast(err.message || 'The money entry could not be saved.', { error: true, duration: 7000 });
+  } finally {
+    save.disabled = false;
+  }
+});
+
+$('#moneyList').addEventListener('click', (event) => {
+  const button = event.target.closest('button[data-act="count"]');
+  if (!button) return;
+  const row = button.closest('.money-row');
+  const record = row && state.money.find((r) => r.id === row.dataset.id);
+  if (!record) return;
+  moneyCountId = record.id;
+  $('#moneyCountNote').textContent = `The ${peso(record.amount)} typed as "${
+    record.source
+  }" money in is left out of the total, because the counter already holds that cash. If it is really kept somewhere else, type that pot here and it counts again — or press Cancel and delete the row instead.`;
+  $('#moneyCountSource').value = '';
+  openModal('modal-money-count');
+  setTimeout(() => $('#moneyCountSource').focus(), 30);
+});
+
+$('#moneyCountForm').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const save = $('#moneyCountForm button[type="submit"]');
+  save.disabled = true;
+  try {
+    const record = await window.api.recountMoney(moneyCountId, $('#moneyCountSource').value);
+    closeModal('modal-money-count');
+    moneyCountId = null;
+    await loadMoney();
+    beep('done');
+    toast(`Counted ${peso(record.amount)} under ${record.source}.`, { duration: 7000 });
+  } catch (err) {
+    beep('bad');
+    toast(errText(err), { error: true, duration: 7000 });
   } finally {
     save.disabled = false;
   }

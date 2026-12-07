@@ -6,6 +6,14 @@ the stock list honest without typing much.
 
 ## What it does
 
+**Getting around**
+- Every tab carries its own key, printed at the bottom of the tab: **Ctrl+S**
+  Sell, **Ctrl+I** Inventory, **Ctrl+A** Sales, **Ctrl+R** Reports, **Ctrl+U**
+  Utang, **Ctrl+G** GCash, **Ctrl+L** Load and **Ctrl+M** Money. Pressing one
+  opens that screen from wherever you are, so the counter never needs the mouse
+  to move between screens. A dialog keeps the keyboard while it is open, and a
+  locked app takes no keys at all.
+
 **Sell (the screen it opens on)**
 - The barcode scanner field is always ready. Scan an item and it lands in the
   cart with its name, price and picture.
@@ -48,15 +56,17 @@ the stock list honest without typing much.
   many are already in the cart. Pressing a row adds one to the sale and keeps
   the dialog open, so several can go in without scanning; **Close** returns to
   the cart.
-- **✅ Complete sale (F1)** is the way through the counter. It opens the cash
-  screen with the amount already filled in as the exact total, because that is
-  how most customers pay: press **F1** or **Enter** and the sale is booked with
-  nothing to give back. If the customer hands over a bigger note, type it
-  instead — the first digit replaces the filled-in total — and the **change due**
-  appears in the largest type on the screen. The big keypad and one-tap
-  shortcuts for ₱50/₱100/₱200/₱500/₱1,000 and *Exact* are still there. Finishing
-  prints the receipt, reduces stock and empties the cart. The button stays
-  greyed out until something is in the cart.
+- **✅ Complete sale (F1)** is the way through the counter. It opens a two-panel
+  screen: the cash box on the left, already filled in as the exact total, and the
+  receipt it will print on the right. If the customer hands over a bigger note,
+  type it instead — the first digit replaces the filled-in total — and the
+  receipt and the **change due** update as you type; **🖨 Print receipt** under
+  the preview prints that slip. The keypad and one-tap shortcuts for
+  ₱50/₱100/₱200/₱500/₱1,000 and *Exact* are still there. Pressing **F1** (or
+  **Enter**) books the sale and closes the screen at once — stock goes down, the
+  cart empties, the change is said one last time, and the scanner has the cursor
+  back for the next customer. The button stays greyed out until something is in
+  the cart.
 - **🏷️ Check price** answers “magkano ‘to?” without touching the sale. Scan a
   barcode **or type part of the item name** — the name, price and stock appear
   in big type. A few digits of a barcode also work. When several items match,
@@ -145,6 +155,15 @@ the stock list honest without typing much.
 
 **Sales**
 - Today's money, number of sales and items sold, plus a list of finished sales.
+- Pick a **Day**, or type an **Item**, to narrow the list. The line beside the
+  boxes says how many sales were found and the **profit** they made, added up
+  over every sale found — not just the page on screen. Voided sales are left out,
+  and a dash means no item in those sales has an Original price typed, so there
+  is no profit to count. **✕ Show all** puts the everyday list back.
+- **Hide** on a row puts it out of the way without touching the books: the sale
+  still counts in the day's money and profit, and its stock is not changed. The
+  **Hidden** chip above the list counts the sales put away; press it to show
+  them — dimmed and dashed — and **Unhide** brings one back for good.
 - Any receipt can be reopened and printed again.
 
 **GCash** (💸 in the tab bar)
@@ -215,10 +234,20 @@ the stock list honest without typing much.
   **Money out**, which is how cash leaves the drawer: a supplier, a delivery, a
   withdrawal. The GCash wallet itself is kept on the GCash screen; only the cash
   it moves belongs to the counter.
+- Rows typed before the counter was counted — **Store**, or **GCash** as **Money
+  in** — are still listed, but they are **not counted**, because the counter and
+  the GCash screen already hold that cash. Each carries a **Not counted** badge,
+  and a note above the cards says how much is being left out and why, so money on
+  hand is never short without an explanation. Press **➕ Count it** on one to keep
+  that money under a pot you keep yourself (*Capital*, *rice bowls*): it counts
+  again under that name. Counter and GCash are refused there, in plain words,
+  since they are counted already. Delete the row instead if the counter has the
+  cash.
 - The cards show one card per pot with its balance; press a typed card to fill
   the form with that source. Sources already used are offered in the **Source**
   box, so the same name keeps its money on one line. **Money in today** and
-  **Money out today** count only what was typed in today.
+  **Money out today** count only what was typed in today, and a row left out of the
+  total is not added in.
 - **End today** counts the day and keeps the close above the form: the shop's
   profit, the money taken, the utang collected today, what customers still owe,
   GCash cash in, cash out, fee and what is left, the money taken out today, the

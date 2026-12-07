@@ -1370,6 +1370,34 @@ main {
   color: var(--ink-soft);
 }
 
+/* The reason the money on hand is short: money listed but left out of the total. */
+.money-notice {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 0 0 auto;
+  padding: 9px 14px;
+  background: #fff8e6;
+  border: 1px solid var(--sun);
+  border-left: 7px solid var(--sun);
+  border-radius: var(--radius-ctl);
+}
+
+.money-notice-title {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--sun-deep);
+}
+
+.money-notice-text {
+  font-size: 13px;
+  color: var(--ink-soft);
+}
+
+.money-notice-text b {
+  color: var(--ink);
+}
+
 .money-list {
   flex: 1;
   min-height: 0;
@@ -1403,12 +1431,37 @@ main {
 }
 
 .money-source {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
   min-width: 150px;
   color: var(--ink-soft);
   font-size: 13px;
   font-weight: 700;
   letter-spacing: 0.04em;
   text-transform: uppercase;
+}
+
+/* An old row the total leaves out says so in place, so the list never shows money
+   the balance silently ignores. */
+.money-row.is-uncounted {
+  border-left-color: var(--line);
+  background: var(--wash);
+}
+
+.money-badge {
+  padding: 1px 7px;
+  background: var(--sun);
+  border-radius: 999px;
+  color: var(--sun-deep);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.money-amount.is-uncounted {
+  color: var(--ink-soft);
 }
 
 .money-note {
@@ -1851,6 +1904,23 @@ main {
   text-transform: uppercase;
 }
 
+/* A hidden sale is only out of the way, not cancelled: dimmed and dashed, but its
+   money is not struck through and every total still counts it. */
+.hist-row.is-hidden {
+  background: var(--wash);
+  border-style: dashed;
+  opacity: 0.72;
+}
+
+.hist-row.is-hidden .hist-total {
+  color: var(--ink-soft);
+}
+
+.void-tag.hide-tag {
+  background: var(--wash);
+  color: var(--ink-soft);
+}
+
 .receipt-void {
   margin: 10px 0 2px;
   padding: 4px 0;
@@ -2015,10 +2085,38 @@ main {
   font-weight: 700;
   cursor: pointer;
   display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.tab .tab-main {
+  display: flex;
   align-items: center;
   justify-content: center;
   gap: 9px;
-  transition: background-color 120ms ease, color 120ms ease;
+}
+
+/* The key that opens this tab, printed on it so the shortcut never has to be
+   remembered or looked up. */
+.tab .tab-key {
+  padding: 0 7px;
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  opacity: 0.5;
+}
+
+.tab:hover .tab-key {
+  opacity: 0.8;
+}
+
+.tab.active .tab-key {
+  opacity: 0.7;
 }
 
 .tab .tab-icon {
@@ -2147,6 +2245,12 @@ main {
 
 .modal-wide {
   width: min(920px, 100%);
+}
+
+/* The pay screen gets its own width: the cash box needs the keypad's room and the
+   receipt beside it needs a slip's room. */
+.modal-pay {
+  width: min(1120px, 100%);
 }
 
 .modal h2 {
@@ -2617,8 +2721,52 @@ button.today-chip {
 
 .pay-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 290px;
-  gap: 16px;
+  grid-template-columns: minmax(0, 1fr) 340px;
+  gap: 18px;
+  align-items: start;
+}
+
+/* Two panels: the cash box on the left, the receipt it will print on the right,
+   so the customer's copy can be read before the money is taken. */
+.pay-left,
+.pay-right {
+  min-width: 0;
+}
+
+.pay-right {
+  display: flex;
+  flex-direction: column;
+}
+
+.pay-preview-head {
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--ink-soft);
+  margin-bottom: 6px;
+}
+
+.pay-preview {
+  flex: 1;
+  min-height: 0;
+  max-height: 46vh;
+  overflow-y: auto;
+  margin-bottom: 10px;
+}
+
+/* A slip on the shelf, not on the printer: the same paper, smaller type so the
+   whole receipt fits beside the keypad. */
+.pay-preview .receipt-paper {
+  margin: 0;
+  width: 100%;
+  max-width: none;
+  padding: 12px 14px;
+  font-size: 14px;
+}
+
+.pay-preview .receipt-store {
+  font-size: 19px;
 }
 
 .cash-label {

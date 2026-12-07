@@ -17,6 +17,7 @@ contextBridge.exposeInMainWorld('api', {
   createSale: (sale) => ipcRenderer.invoke('sales:create', sale),
   listSales: (limit) => ipcRenderer.invoke('sales:list', limit),
   voidSale: (id) => ipcRenderer.invoke('sales:void', id),
+  hideSale: (id, hidden) => ipcRenderer.invoke('sales:hide', { id, hidden }),
   salesBetween: (from, to) => ipcRenderer.invoke('sales:between', from, to),
   searchSales: (query) => ipcRenderer.invoke('sales:search', query),
 
@@ -46,6 +47,7 @@ contextBridge.exposeInMainWorld('api', {
   // Money the store holds, listed by where it came from
   moneyOverview: (from, to) => ipcRenderer.invoke('money:overview', { from, to }),
   createMoney: (entry) => ipcRenderer.invoke('money:create', entry),
+  recountMoney: (id, source) => ipcRenderer.invoke('money:recount', { id, source }),
   deleteMoney: (id) => ipcRenderer.invoke('money:delete', id),
 
   // The day's close: the figures End today counted, kept for that day

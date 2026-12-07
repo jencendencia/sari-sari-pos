@@ -83,7 +83,8 @@ function openDb() {
       paid REAL NOT NULL DEFAULT 0,
       change_due REAL NOT NULL DEFAULT 0,
       count INTEGER NOT NULL DEFAULT 0,
-      voided INTEGER NOT NULL DEFAULT 0
+      voided INTEGER NOT NULL DEFAULT 0,
+      hidden INTEGER NOT NULL DEFAULT 0
     );
     CREATE TABLE IF NOT EXISTS settings (
       key TEXT PRIMARY KEY,
@@ -228,6 +229,10 @@ function openDb() {
   }
   if (saleColumns && !saleColumns.some((c) => c.name === 'customer')) {
     db.exec("ALTER TABLE sales ADD COLUMN customer TEXT NOT NULL DEFAULT ''");
+  }
+  // Databases created before hiding a sale existed need the column added.
+  if (saleColumns && !saleColumns.some((c) => c.name === 'hidden')) {
+    db.exec('ALTER TABLE sales ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0');
   }
   migrateLegacyJson();
   return db;
@@ -377,6 +382,9 @@ function rowToSale(row) {
     change: row.change_due,
     count: row.count,
     voided: !!row.voided,
+    // A hidden sale is only put out of the way on the Sales screen: the money it
+    // made and the stock it moved are untouched, so every total still counts it.
+    hidden: !!row.hidden,
     // A sale charged to a name: what was paid at the counter is the only money
     // the till took; the rest waits on the Utang screen.
     credit: !!row.credit,
@@ -1316,6 +1324,19 @@ ipcMain.handle('sales:void', (_event, id) => {
   return { id: key, returned, missing, cancelled };
 });
 
+// Hiding takes a sale out of the list without touching the books: it is still in
+// the day's money, its items and the stock they moved are as they were. It is for
+// a row that is only in the way, and Unhide brings it straight back.
+ipcMain.handle('sales:hide', (_event, payload) => {
+  const conn = openDb();
+  const key = String((payload && payload.id) || '');
+  const hidden = payload && payload.hidden ? 1 : 0;
+  const row = conn.get('SELECT * FROM sales WHERE id = ?', [key]);
+  if (!row) throw new Error('That sale is no longer in the records.');
+  conn.run('UPDATE sales SET hidden = ? WHERE id = ?', [hidden, key]);
+  return rowToSale(conn.get('SELECT * FROM sales WHERE id = ?', [key]));
+});
+
 // ---------------------------------------------------------------------------
 // Utang: who owes what
 // ---------------------------------------------------------------------------
@@ -1510,7 +1531,15 @@ ipcMain.handle('gcash:fund-set', (_event, payload) => {
 // ₱45 paid in Shopee and ₱55 paid by the client is ₱10 of profit.
 ipcMain.handle('loads:list', (_event, limit) => {
   const max = Math.max(1, Math.min(2000, asNumber(limit, 500)));
-  return openDb().all('SELECT * FROM loads ORDER BY at DESC LIMIT ?', [max]);
+  // The table keeps only what was paid and what was collected, so each row's
+  // profit is worked out on the way out — the same sum the day's card adds up,
+  // and it can never disagree with the two figures it came from.
+  return openDb()
+    .all('SELECT * FROM loads ORDER BY at DESC LIMIT ?', [max])
+    .map((row) => ({
+      ...row,
+      profit: moneyRound((Number(row.client) || 0) - (Number(row.shopee) || 0)),
+    }));
 });
 
 // The day's load figures, added up by the database: the list on screen holds
@@ -1600,6 +1629,13 @@ function poolMessage(pool) {
   return 'GCash cash is counted from the GCash screen — record the cash in there. Use Money out to take cash out, or type another source like Rice bowls.';
 }
 
+// Why an old entry left out of the total cannot be moved onto a counted pot: the
+// pot already holds that cash, so putting the entry there would count it twice.
+function poolRecountMessage(pool) {
+  const from = pool === 'GCash' ? 'the GCash screen' : 'Sales, Utang and GCash';
+  return `${pool} is counted for you from ${from}, so an old entry cannot be added to it — that cash would be counted twice. Type the pot the money is really kept in, like Capital or Rice bowls, or press Cancel and delete the row if the counter already holds it.`;
+}
+
 const moneyRound = (n) => Math.round((Number(n) || 0) * 100) / 100;
 
 // The counter's balance, added up by the database over the whole history: the
@@ -1635,7 +1671,13 @@ ipcMain.handle('money:overview', (_event, payload) => {
   const from = String((payload && payload.from) || '');
   const to = String((payload && payload.to) || '');
   const conn = openDb();
-  const rows = conn.all('SELECT * FROM money ORDER BY at DESC LIMIT 500');
+  // A row typed before its pot was counted ("Store", or GCash as money in) is
+  // still listed, but it is in no figure: the counter and the GCash screen
+  // already count that cash from their own records. Each row says which it is, so
+  // the screen can mark it as not counted instead of leaving the total unexplained.
+  const rows = conn
+    .all('SELECT * FROM money ORDER BY at DESC LIMIT 500')
+    .map((row) => ({ ...row, counted: !(row.type !== 'out' && poolName(row.source)) }));
   // Only the pots the shop typed in itself: the counter and GCash are counted,
   // and their rows only ever take cash out of the drawer.
   const sources = conn
@@ -1651,17 +1693,32 @@ ipcMain.handle('money:overview', (_event, payload) => {
   const totals = { in: 0, out: 0 };
   if (from && to) {
     conn
-      .all('SELECT type, SUM(amount) AS total FROM money WHERE at >= ? AND at <= ? GROUP BY type', [
-        from,
-        to,
-      ])
+      .all(
+        `SELECT type, SUM(amount) AS total FROM money WHERE at >= ? AND at <= ? AND NOT (type <> 'out' AND ${POOL_SOURCES}) GROUP BY type`,
+        [from, to]
+      )
       .forEach((row) => {
         const sum = Math.round((Number(row.total) || 0) * 100) / 100;
         if (row.type === 'out') totals.out = sum;
         else totals.in = sum;
       });
   }
-  return { rows, sources, todayIn: totals.in, todayOut: totals.out, counter: counterMoney(conn) };
+  // How much money is listed but left out of the total, so the screen can say so.
+  const left = conn.get(
+    `SELECT COALESCE(SUM(amount), 0) AS total, COUNT(*) AS entries FROM money WHERE type <> 'out' AND ${POOL_SOURCES}`
+  );
+  const notCounted = {
+    total: Math.round((Number(left && left.total) || 0) * 100) / 100,
+    entries: Number(left && left.entries) || 0,
+  };
+  return {
+    rows,
+    sources,
+    todayIn: totals.in,
+    todayOut: totals.out,
+    notCounted,
+    counter: counterMoney(conn),
+  };
 });
 
 ipcMain.handle('money:create', (_event, payload) => {
@@ -1692,6 +1749,30 @@ ipcMain.handle('money:create', (_event, payload) => {
     record.note,
   ]);
   return record;
+});
+
+// An old entry left out of the total can be moved to a pot the shop keeps itself,
+// which is where money typed by hand belongs: it counts again, under that name.
+// A counted pot is refused, because its cash is counted already.
+ipcMain.handle('money:recount', (_event, payload) => {
+  const id = String((payload && payload.id) || '').trim();
+  if (!id) throw new Error('That money entry is not on screen any more.');
+  const conn = openDb();
+  const row = conn.get('SELECT * FROM money WHERE id = ?', [id]);
+  if (!row) throw new Error('That money entry is not there any more.');
+  if (row.type === 'out' || !poolName(row.source)) {
+    throw new Error(
+      'That entry is already counted — only an old entry left out of the total can be moved.'
+    );
+  }
+  const typed = String((payload && payload.source) || '')
+    .trim()
+    .slice(0, 40);
+  if (!typed) throw new Error('Type the pot this money is kept in, like Capital or Rice bowls.');
+  const pool = poolName(typed);
+  if (pool) throw new Error(poolRecountMessage(pool));
+  conn.run('UPDATE money SET source = ? WHERE id = ?', [typed, id]);
+  return { ...row, source: typed, counted: true };
 });
 
 ipcMain.handle('money:delete', (_event, id) => {

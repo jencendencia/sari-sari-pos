@@ -141,6 +141,16 @@
           <button type="button" class="btn btn-ghost" id="histClearBtn" hidden>
             ✕ Show all
           </button>
+          <button
+            type="button"
+            class="btn btn-ghost"
+            id="histHiddenBtn"
+            title="Sales put out of the way — click to show them"
+            hidden
+          >
+            <span id="histHiddenLabel">Hidden</span>
+            <span class="pill pill-count" id="histHiddenCount">0</span>
+          </button>
         </div>
         <div class="hist-list" id="histList"></div>
       </section>
@@ -362,6 +372,7 @@
           </span>
         </div>
         <div class="money-close" id="moneyClose" hidden></div>
+        <div class="money-notice" id="moneyNotCounted" hidden></div>
         <form class="money-form" id="moneyForm">
           <div class="gcash-types" id="moneyTypes" role="group" aria-label="Type">
             <button type="button" class="gcash-chip active" data-type="in">Money in</button>
@@ -400,14 +411,38 @@
     </main>
 
     <nav class="tabbar">
-      <button class="tab active" data-screen="sell"><span class="tab-icon">🛒</span> Sell</button>
-      <button class="tab" data-screen="inventory"><span class="tab-icon">📦</span> Inventory</button>
-      <button class="tab" data-screen="history"><span class="tab-icon">🧾</span> Sales</button>
-      <button class="tab" data-screen="reports"><span class="tab-icon">📊</span> Reports</button>
-      <button class="tab" data-screen="credit"><span class="tab-icon">📒</span> Utang</button>
-      <button class="tab" data-screen="gcash"><span class="tab-icon">💸</span> GCash</button>
-      <button class="tab" data-screen="load"><span class="tab-icon">📲</span> Load</button>
-      <button class="tab" data-screen="money"><span class="tab-icon">💰</span> Money</button>
+      <button class="tab active" data-screen="sell" title="Sell (Ctrl+S)">
+        <span class="tab-main"><span class="tab-icon">🛒</span> Sell</span>
+        <span class="tab-key">Ctrl+S</span>
+      </button>
+      <button class="tab" data-screen="inventory" title="Inventory (Ctrl+I)">
+        <span class="tab-main"><span class="tab-icon">📦</span> Inventory</span>
+        <span class="tab-key">Ctrl+I</span>
+      </button>
+      <button class="tab" data-screen="history" title="Sales (Ctrl+A)">
+        <span class="tab-main"><span class="tab-icon">🧾</span> Sales</span>
+        <span class="tab-key">Ctrl+A</span>
+      </button>
+      <button class="tab" data-screen="reports" title="Reports (Ctrl+R)">
+        <span class="tab-main"><span class="tab-icon">📊</span> Reports</span>
+        <span class="tab-key">Ctrl+R</span>
+      </button>
+      <button class="tab" data-screen="credit" title="Utang (Ctrl+U)">
+        <span class="tab-main"><span class="tab-icon">📒</span> Utang</span>
+        <span class="tab-key">Ctrl+U</span>
+      </button>
+      <button class="tab" data-screen="gcash" title="GCash (Ctrl+G)">
+        <span class="tab-main"><span class="tab-icon">💸</span> GCash</span>
+        <span class="tab-key">Ctrl+G</span>
+      </button>
+      <button class="tab" data-screen="load" title="Load (Ctrl+L)">
+        <span class="tab-main"><span class="tab-icon">📲</span> Load</span>
+        <span class="tab-key">Ctrl+L</span>
+      </button>
+      <button class="tab" data-screen="money" title="Money (Ctrl+M)">
+        <span class="tab-main"><span class="tab-icon">💰</span> Money</span>
+        <span class="tab-key">Ctrl+M</span>
+      </button>
     </nav>
 
     <div class="toast" id="toast" hidden><span id="toastText"></span></div>
@@ -584,13 +619,13 @@
 
     <!-- ========================================================== payment -->
     <div class="modal-backdrop" id="modal-pay" hidden>
-      <div class="modal modal-wide">
+      <div class="modal modal-wide modal-pay">
         <div class="pay-head">
           <h2>Complete sale</h2>
           <div class="pay-total">Total: <span id="payTotal">₱0.00</span></div>
         </div>
         <div class="pay-grid">
-          <div>
+          <div class="pay-left">
             <div class="cash-label">Cash given by the customer</div>
             <div class="cash-display" id="cashDisplay" role="textbox" tabindex="0" aria-label="Cash given by the customer">₱0.00</div>
             <div class="quick-row" id="quickRow">
@@ -615,13 +650,25 @@
               <button type="button" data-key="0">0</button>
               <button type="button" data-key="back">⌫</button>
             </div>
-          </div>
-          <div class="pay-right">
             <div class="change-card">
               <div class="change-label">Change to give back</div>
               <div class="change-amount" id="changeAmount">₱0.00</div>
               <div class="change-note" id="changeNote">Enter the cash received</div>
             </div>
+          </div>
+          <div class="pay-right">
+            <div class="pay-preview-head">Receipt</div>
+            <div class="pay-preview">
+              <div class="receipt-paper" id="payPaper"></div>
+            </div>
+            <button
+              type="button"
+              class="btn btn-ghost"
+              id="payPrintBtn"
+              title="Print the receipt for this sale"
+            >
+              🖨 Print receipt
+            </button>
             <button class="btn btn-pay" id="finishBtn" title="F1 — take the money and complete the sale" disabled>✔ Complete sale<kbd class="key">F1</kbd></button>
             <button class="btn btn-ghost" data-close>← Back to the cart</button>
             <button class="btn btn-ghost" id="utangOpenBtn" title="Charge this sale to a customer who will pay later">📒 Utang — charge to a customer</button>
@@ -710,6 +757,33 @@
     </div>
 
     <!-- ====================================================== gcash float -->
+    <div class="modal-backdrop" id="modal-money-count" hidden>
+      <div class="modal">
+        <h2>Count this money</h2>
+        <p class="modal-note" id="moneyCountNote"></p>
+        <form id="moneyCountForm">
+          <label class="field">
+            <span>Pot this money is kept in</span>
+            <input
+              id="moneyCountSource"
+              list="moneySourceList"
+              placeholder="Example: Capital, Rice bowls"
+              autocomplete="off"
+            />
+            <small
+              >Counter and GCash are counted for you, so they are refused here — the counter already
+              holds the cash.</small
+            >
+          </label>
+          <div class="modal-actions">
+            <span class="spacer"></span>
+            <button type="button" class="btn btn-ghost" data-close>Cancel</button>
+            <button type="submit" class="btn btn-green">✅ Count it</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
     <div class="modal-backdrop" id="modal-gcash-fund" hidden>
       <div class="modal">
         <h2 id="gcashFundTitle">GCash change for today</h2>
@@ -826,22 +900,6 @@
         <div class="modal-actions">
           <span class="spacer"></span>
           <button type="button" class="btn btn-ghost" data-close>Close</button>
-        </div>
-      </div>
-    </div>
-
-    <!-- ========================================================== receipt -->
-    <div class="modal-backdrop" id="modal-receipt" hidden>
-      <div class="modal">
-        <div class="change-banner" id="changeBanner">
-          <div class="label">Change to give back</div>
-          <div class="value" id="receiptChange">₱0.00</div>
-        </div>
-        <div class="receipt-paper" id="receiptPaper"></div>
-        <div class="modal-actions">
-          <button type="button" class="btn btn-ghost" id="printBtn">🖨 Print receipt</button>
-          <span class="spacer"></span>
-          <button type="button" class="btn btn-green" id="newSaleBtn" title="F1 — start a new sale">Start a new sale<kbd class="key">F1</kbd></button>
         </div>
       </div>
     </div>
